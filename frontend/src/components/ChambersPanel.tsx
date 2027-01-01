@@ -13,6 +13,7 @@ import type { CourtSitting } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { formatDateOnly, todayJamaica } from "@/lib/dates";
 import { CPR_TASKS, calcDeadline, formatLongDate } from "@/lib/court-deadlines";
+import { AGE_RELIEF_ANNUAL, calcPAYE, type PAYEResult } from "@/lib/paye";
 
 /* ── Types ── */
 
@@ -51,65 +52,6 @@ const COURT_FEES_SECTIONS = [
     ],
   },
 ];
-
-/* ── PAYE 2025 ── */
-
-interface PAYEResult {
-  grossMonthly: number;
-  nisMonthly: number;
-  pensionMonthly: number;
-  statutoryMonthly: number;
-  edTaxMonthly: number;
-  nhtMonthly: number;
-  payeMonthly: number;
-  netMonthly: number;
-  belowThreshold: boolean;
-  threshold: number;
-}
-
-function calcPAYE2025(
-  grossMonthly: number,
-  isOver65: boolean,
-  pensionMonthly: number,
-): PAYEResult {
-  const annual = (x: number) => x * 12;
-  const grossAnnual = annual(grossMonthly);
-  const pensionAnnual = annual(pensionMonthly);
-
-  // NIS: 3% of gross, ceiling at $5M gross → max $150,000/yr ($12,500/mo)
-  const nisAnnual = Math.min(grossAnnual * 0.03, 150_000);
-
-  const statutoryAnnual = Math.max(0, grossAnnual - nisAnnual - pensionAnnual);
-  const edTaxAnnual = statutoryAnnual * 0.0225;
-  const nhtAnnual = grossAnnual * 0.02;
-
-  const threshold = isOver65 ? 1_799_376 + 250_040 : 1_799_376;
-  const taxableAnnual = Math.max(0, statutoryAnnual - threshold);
-  const belowThreshold = taxableAnnual === 0;
-
-  let payeAnnual = 0;
-  if (taxableAnnual > 0) {
-    const band1Limit = 6_000_000 - threshold;
-    payeAnnual =
-      Math.min(taxableAnnual, band1Limit) * 0.25 +
-      Math.max(0, taxableAnnual - band1Limit) * 0.3;
-  }
-
-  const netAnnual = grossAnnual - nisAnnual - pensionAnnual - edTaxAnnual - nhtAnnual - payeAnnual;
-
-  return {
-    grossMonthly,
-    nisMonthly: nisAnnual / 12,
-    pensionMonthly,
-    statutoryMonthly: statutoryAnnual / 12,
-    edTaxMonthly: edTaxAnnual / 12,
-    nhtMonthly: nhtAnnual / 12,
-    payeMonthly: payeAnnual / 12,
-    netMonthly: netAnnual / 12,
-    belowThreshold,
-    threshold,
-  };
-}
 
 /* ── Formatting ── */
 
@@ -383,7 +325,7 @@ function DeadlineCalculator({ sittingIds }: { sittingIds: Set<number> }) {
   );
 }
 
-/* ── Tool: PAYE 2025 ── */
+/* ── Tool: PAYE ── */
 
 function PAYETool() {
   const [gross, setGross] = useState("");
@@ -403,7 +345,7 @@ function PAYETool() {
   }, [pension, mode]);
 
   const data = useMemo(
-    () => (monthlyGross > 0 ? calcPAYE2025(monthlyGross, isOver65, monthlyPension) : null),
+    () => (monthlyGross > 0 ? calcPAYE(monthlyGross, isOver65, monthlyPension, todayJamaica()) : null),
     [monthlyGross, isOver65, monthlyPension],
   );
 
@@ -572,9 +514,9 @@ function PAYETool() {
           </div>
 
           <p className="text-[10px] text-gray-500 dark:text-white/55 italic">
-            2025 rates (effective April 1, 2025): NIS 3% capped at $150,000/yr, NHT 2%,
+            Rates effective {formatDateOnly(data.effectiveFrom, { day: "numeric", month: "long", year: "numeric" })}: NIS 3% capped at $150,000/yr, NHT 2%,
             Education Tax 2.25%, PAYE threshold {fmt(data.threshold)}.
-            {isOver65 ? " Includes $250,040 over-65 allowance." : ""}
+            {isOver65 ? ` Includes $${AGE_RELIEF_ANNUAL.toLocaleString("en-JM")} age 65 and over allowance.` : ""}
           </p>
         </>
       )}
