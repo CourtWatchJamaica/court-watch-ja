@@ -7,6 +7,7 @@ import JudgmentCarousel from "@/components/JudgmentCarousel";
 import DocketSection, { AddByNumberForm } from "@/components/DocketSection";
 import LegalPulse from "@/components/LegalPulse";
 import { apiClient } from "@/lib/api";
+import { todayJamaica } from "@/lib/dates";
 import { Judgment, UserCase, CourtSitting, User as UserProfile } from "@/lib/types";
 import {
   Calendar,
@@ -65,7 +66,7 @@ interface TodaySittingsProps {
 
 function TodaySittings({ sittings, loading }: TodaySittingsProps) {
   const router = useRouter();
-  const today = new Date().toISOString().split("T")[0];
+  const today = todayJamaica();
   const todaySittings = sittings.filter((s) => s.event_date === today);
   const upcoming = sittings
     .filter((s) => s.event_date && s.event_date > today)
@@ -192,7 +193,7 @@ export default function Dashboard() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "America/Jamaica" });
+      const todayStr = todayJamaica();
       const [judgmentsRes, casesRes, sittingsRes, userRes, notifsRes] =
         await Promise.all([
           apiClient.getJudgments(),
@@ -244,7 +245,7 @@ export default function Dashboard() {
     }
   }, []);
 
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = todayJamaica();
   const todaySittingsCount = sittings.filter((s) => s.event_date === todayStr).length;
 
   return (

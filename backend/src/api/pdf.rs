@@ -4,7 +4,6 @@ use axum::{
     http::{header, StatusCode},
     response::Response,
 };
-use chrono::Local;
 use printpdf::{
     BuiltinFont, Color, IndirectFontRef, Line, LineCapStyle, LineDashPattern, Mm, PdfDocument,
     PdfDocumentReference, PdfLayerIndex, PdfLayerReference, PdfPageIndex, Point, Rgb,
@@ -96,7 +95,7 @@ impl PdfBuilder {
         );
 
         // Generation date
-        let date_str = format!("Generated {}", Local::now().format("%d %b %Y"));
+        let date_str = format!("Generated {}", crate::utils::jamaica::today().format("%d %b %Y"));
         lyr.set_fill_color(rgb(MUTED.0, MUTED.1, MUTED.2));
         lyr.use_text(&date_str, 7.0, Mm(PAGE_W - MARGIN - 42.0), Mm(PAGE_H - 25.0), &self.regular);
 

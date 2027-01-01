@@ -17,7 +17,7 @@ use super::{
     appeal_court, appeal_court_lists, court_lists, judges, judgments, parish_court,
     parish_court_judges, ScraperState, MAX_PDF_FAILURES,
 };
-use crate::{config::Config, db::queries};
+use crate::{config::Config, db::queries, utils::jamaica};
 
 /// Atomically claims `flag` (false → true) and runs `fut` if successful,
 /// releasing it afterwards. If `flag` is already true — a manual "Run Now" /
@@ -223,7 +223,7 @@ pub async fn run_catchup_check(pool: &PgPool, config: &Config) -> anyhow::Result
         error!("PDF mismatch cleanup error: {e}");
     }
 
-    let today = Utc::now().date_naive();
+    let today = jamaica::today();
     let stale_threshold = Duration::days(7);
     // Judges scrapers and CoA backfill are throttled: at most once per 12 h in catchup.
     // This prevents a boot-loop when a scraper produces 0 valid results (e.g. the
@@ -421,6 +421,10 @@ pub async fn run_catchup_check(pool: &PgPool, config: &Config) -> anyhow::Result
             coa_sitting_date,
             parish_sitting_date,
         );
+        // Nothing to scrape, but the 6 am pass may have been missed while the
+        // server was down.  Anything no longer true is left out.
+        let client = super::http_client()?;
+        notify_and_email(pool, &client, config, false).await;
         return Ok(());
     }
 
@@ -873,8 +877,23 @@ async fn check_and_send_health_alerts(
 /// that need an outbound message.  Email is skipped entirely when
 /// RESEND_API_KEY is unset.
 pub async fn run_notification_pass(pool: &PgPool, client: &reqwest::Client, config: &Config) {
+    notify_and_email(pool, client, config, true).await;
+}
+
+/// `scanned` is false when no scraper ran, so that no "the courts were
+/// checked" digest goes out.
+async fn notify_and_email(
+    pool: &PgPool,
+    client: &reqwest::Client,
+    config: &Config,
+    scanned: bool,
+) {
     // Taken from the DB clock so it compares cleanly with notifications.sent_at.
-    let since = queries::db_now(pool).await.ok();
+    let since = if scanned {
+        queries::db_now(pool).await.ok()
+    } else {
+        None
+    };
 
     queries::check_notifications(pool, config.parish_court_enabled).await;
 
@@ -947,6 +966,21 @@ async fn dispatch_notification_emails(
         // claimed (emailed_at set) so it won't be retried; in-app delivery is
         // unaffected.
         if !row.email_enabled {
+            continue;
+        }
+
+        // The row may have waited in the outbox (up to 48 hours) while the
+        // server was down.  Never say "today" or "tomorrow" once it is untrue.
+        if !jamaica::reminder_is_current(
+            &row.notification_type,
+            row.event_date,
+            row.event_time,
+            jamaica::now(),
+        ) {
+            info!(
+                "[Email] skipped an out-of-date {} (hearing {:?} {:?})",
+                row.notification_type, row.event_date, row.event_time
+            );
             continue;
         }
 

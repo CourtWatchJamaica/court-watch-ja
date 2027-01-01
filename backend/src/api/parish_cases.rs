@@ -223,7 +223,7 @@ pub async fn export_parish_cases_csv(
 
     let filename = format!(
         "courtwatch-parish-court-{}.csv",
-        chrono::Local::now().format("%Y-%m-%d")
+        crate::utils::jamaica::today().format("%Y-%m-%d")
     );
 
     Response::builder()

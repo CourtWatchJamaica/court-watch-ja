@@ -2308,6 +2308,15 @@ pub async fn get_court_stats(
 ///
 /// Nothing is generated from Parish Court data unless `show_parish` is set.
 pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
+    check_notifications_at(pool, show_parish, crate::utils::jamaica::now()).await
+}
+
+/// `now` is Jamaica local time; split out so tests can set the clock.
+pub(super) async fn check_notifications_at(
+    pool: &PgPool,
+    show_parish: bool,
+    now: chrono::NaiveDateTime,
+) {
     let shown = parish_sittings_clause(show_parish, "cs.court_division");
 
     // ── Judgment notifications ────────────────────────────────────────────
@@ -2550,13 +2559,22 @@ pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
     struct ReminderPair {
         user_id: i32,
         case_id: i32,
+        event_date: Option<NaiveDate>,
+        event_time: Option<NaiveTime>,
     }
+    let keep_current = |rows: Vec<ReminderPair>, kind: &str| -> Vec<ReminderPair> {
+        rows.into_iter()
+            .filter(|r| {
+                crate::utils::jamaica::reminder_is_current(kind, r.event_date, r.event_time, now)
+            })
+            .collect()
+    };
 
     let day_before: Vec<ReminderPair> = match sqlx::query_as(&format!(
         // Dedup by (case_number, event_date) rather than case_id so that a
         // sitting row evicted and reinserted with a new id does not produce a
         // second reminder for the same calendar event.
-        "SELECT uc.user_id, uc.case_id
+        "SELECT uc.user_id, uc.case_id, cs.event_date, cs.event_time
          FROM user_cases uc
          JOIN court_sittings cs ON cs.id = uc.case_id
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
@@ -2564,7 +2582,7 @@ pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
            AND uc.case_id IS NOT NULL
            AND {shown}
            AND COALESCE(ucs.notify_day_before, TRUE)
-           AND cs.event_date = (NOW() AT TIME ZONE 'America/Jamaica')::date + 1
+           AND cs.event_date = $1
            AND NOT EXISTS (
                SELECT 1
                FROM   notifications n
@@ -2575,10 +2593,11 @@ pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
                  AND  n.type          = 'sitting_reminder_1d'
            )"
     ))
+    .bind(now.date() + chrono::Duration::days(1))
     .fetch_all(pool)
     .await
     {
-        Ok(rows) => rows,
+        Ok(rows) => keep_current(rows, "sitting_reminder_1d"),
         Err(e) => {
             tracing::warn!("[Notifications] sitting_reminder_1d query failed: {e}");
             return;
@@ -2612,7 +2631,7 @@ pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
     // ── Sitting reminders — morning of ───────────────────────────────────
     let morning_of: Vec<ReminderPair> = match sqlx::query_as(&format!(
         // Same case_number+event_date dedup as sitting_reminder_1d above.
-        "SELECT uc.user_id, uc.case_id
+        "SELECT uc.user_id, uc.case_id, cs.event_date, cs.event_time
          FROM user_cases uc
          JOIN court_sittings cs ON cs.id = uc.case_id
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
@@ -2620,7 +2639,7 @@ pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
            AND uc.case_id IS NOT NULL
            AND {shown}
            AND COALESCE(ucs.notify_morning_of, TRUE)
-           AND cs.event_date = (NOW() AT TIME ZONE 'America/Jamaica')::date
+           AND cs.event_date = $1
            AND NOT EXISTS (
                SELECT 1
                FROM   notifications n
@@ -2631,10 +2650,11 @@ pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
                  AND  n.type          = 'sitting_reminder_morning'
            )"
     ))
+    .bind(now.date())
     .fetch_all(pool)
     .await
     {
-        Ok(rows) => rows,
+        Ok(rows) => keep_current(rows, "sitting_reminder_morning"),
         Err(e) => {
             tracing::warn!("[Notifications] sitting_reminder_morning query failed: {e}");
             return;
@@ -4252,7 +4272,7 @@ pub async fn admin_get_dashboard_stats(pool: &PgPool) -> sqlx::Result<AdminDashb
     .fetch_one(pool)
     .await?;
 
-    let today = chrono::Utc::now().date_naive();
+    let today = crate::utils::jamaica::today();
     let upcoming_sittings: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM court_sittings WHERE event_date >= $1",
     )

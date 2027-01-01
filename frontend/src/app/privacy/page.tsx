@@ -32,7 +32,7 @@ export default function PrivacyPage() {
       <main className="relative z-10 max-w-3xl mx-auto px-6 py-14">
         <div className="mb-10">
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-[-0.04em]">Privacy Policy</h1>
-          <p className="mt-3 text-sm text-white/70">Last updated: May 15, 2026</p>
+          <p className="mt-3 text-sm text-white/70">Last updated: January 1, 2027</p>
         </div>
 
         <div className="prose prose-sm max-w-none rounded-[28px] border border-white/10 bg-white/[0.035] backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] p-6 sm:p-10 space-y-8 text-white/65 leading-relaxed">
@@ -81,7 +81,8 @@ export default function PrivacyPage() {
             <p>
               CourtWatch JA does not sell, rent, or share your personal
               information with third parties for their marketing purposes.
-              Your email address will never be used for advertising.
+              Your email address will never be used for advertising. We do use
+              a Google Ads tag, described under Third-Party Services below.
             </p>
           </section>
 
@@ -90,7 +91,9 @@ export default function PrivacyPage() {
             <p>
               Your data is stored in a secured PostgreSQL database. Passwords
               are hashed using bcrypt and are never stored in plain text.
-              Authentication tokens expire and are invalidated on sign out.
+              Signing out removes your session from that browser. Sessions
+              expire after 7 days, and changing your password or email address
+              ends all of them.
             </p>
           </section>
 
@@ -99,9 +102,17 @@ export default function PrivacyPage() {
             <p>We use the following third party services:</p>
             <ul className="mt-3 space-y-2 list-disc list-inside text-white/55">
               <li>
-                <strong className="text-white/80">Brevo (Sendinblue)</strong> —
-                for sending transactional emails. Your email address is
-                transmitted to Brevo only when sending a notification.
+                <strong className="text-white/80">Resend</strong> —
+                for sending emails. Your email address and the content of the
+                email are sent to Resend when we email you, for example to
+                verify your account or alert you about a case.
+              </li>
+              <li>
+                <strong className="text-white/80">Google Ads</strong> —
+                to measure whether our ads bring people to the site. Its tag
+                loads on every page, can set cookies, and tells Google the page
+                address, your IP address and your browser type. Our code does
+                not send it your name or email address.
               </li>
               <li>
                 <strong className="text-white/80">Google OAuth</strong> —

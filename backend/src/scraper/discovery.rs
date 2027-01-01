@@ -215,7 +215,7 @@ fn layer3_raw_regex(html: &str) -> Vec<String> {
 /// Layer 4: Construct probable PDF filenames from the current week's Monday date
 /// and send a HEAD request for each.  Used only when all other layers fail.
 async fn layer4_week_pattern_probe(client: &reqwest::Client) -> Vec<String> {
-    let today = chrono::Utc::now().date_naive();
+    let today = crate::utils::jamaica::today();
     let monday = week_monday(today);
     let mon = month_name(monday.month());
     let day = monday.day();

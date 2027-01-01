@@ -76,7 +76,7 @@ pub async fn run(
     state.consecutive_zero_pdf_runs = 0;
 
     let mut total_new_cases: usize = 0;
-    let today = chrono::Utc::now().date_naive();
+    let today = crate::utils::jamaica::today();
 
     for link in pdf_links {
         let absolute_url = if link.starts_with("http") {

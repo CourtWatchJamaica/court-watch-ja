@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiClient } from "@/lib/api";
 import { Judgment, CourtSitting, ParishCourtCase } from "@/lib/types";
 import { PARISH_COURT_ENABLED } from "@/lib/features";
+import { todayJamaica } from "@/lib/dates";
 import { useTracking } from "@/lib/tracking-context";
 import { SLUG_TO_COURT, COURT_TO_SLUG, type Court } from "@/lib/court-context";
 import {
@@ -81,8 +82,7 @@ function countActiveFilters(f: Filters): number {
 // ── Parish case helpers ──────────────────────────────────────────────────────
 
 function getWeekMonday(): string {
-  const str = new Date().toLocaleDateString("en-CA", { timeZone: "America/Jamaica" });
-  const [y, m, d] = str.split("-").map(Number);
+  const [y, m, d] = todayJamaica().split("-").map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   const day = date.getUTCDay();
   date.setUTCDate(date.getUTCDate() + (day === 0 ? -6 : 1 - day));
@@ -584,7 +584,7 @@ export default function CasesPage() {
     async (q: string, page: number, append: boolean, f: Filters) => {
       append ? setLoadingMore(true) : (setLoading(true), setSittingsPage(page));
       try {
-        const todayStr = new Date().toLocaleDateString("en-CA");
+        const todayStr = todayJamaica();
         const weekMonday = getWeekMonday();
         const isParishOnly = f.court === "Parish Court";
         // Never fall back to parish data when the user is searching by case number —

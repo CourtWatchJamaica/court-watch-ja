@@ -727,7 +727,7 @@ export const apiClient = {
     return request("/parish-summary");
   },
 
-  /** Builds a direct download URL for the filtered CSV export (public endpoint, no auth needed). */
+  /** Builds a direct download URL for the filtered CSV export (needs a login, like every Parish Court route). */
   getParishExportUrl(opts?: { parish?: string; q?: string; category?: string }): string {
     const params = new URLSearchParams();
     if (opts?.parish) params.set("parish", opts.parish);

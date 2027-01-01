@@ -11,6 +11,7 @@ import { apiClient, CourtStats } from "@/lib/api";
 import { Judgment, CourtSitting } from "@/lib/types";
 import { SLUG_TO_COURT, useCourt, type Court } from "@/lib/court-context";
 import { useTracking } from "@/lib/tracking-context";
+import { todayJamaica } from "@/lib/dates";
 import { Calendar, FileText, ArrowRight, ArrowLeft } from "lucide-react";
 import { CourtIcon } from "@/components/icons";
 
@@ -61,8 +62,8 @@ export default function CourtPage() {
     if (!court) return;
     setLoading(true);
     try {
-      // Compute Monday–Sunday of the current Jamaica week using local date
-      const todayStr = new Date().toLocaleDateString("en-CA");
+      // Compute Monday–Sunday of the current Jamaica week
+      const todayStr = todayJamaica();
       const [yr, mo, dy] = todayStr.split("-").map(Number);
       const base = new Date(Date.UTC(yr, mo - 1, dy));
       const dow = base.getUTCDay(); // 0 = Sunday

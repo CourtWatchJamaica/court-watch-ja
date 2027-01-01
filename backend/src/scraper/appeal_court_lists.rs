@@ -85,7 +85,7 @@ pub async fn run(
     let mut total_new_sittings: usize = 0;
     let mut processed_count: usize = 0;
     let mut skipped_count: usize = 0;
-    let today = chrono::Utc::now().date_naive();
+    let today = crate::utils::jamaica::today();
 
     for link in pdf_links {
         let absolute_url = if link.starts_with("http") {

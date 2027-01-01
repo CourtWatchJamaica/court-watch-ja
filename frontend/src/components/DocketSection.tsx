@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Bell, X, ArrowRight, Scale, Building2, Plus, Loader2, Calendar, FileText } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDateOnly } from "@/lib/dates";
+import { formatDateOnly, todayJamaica } from "@/lib/dates";
 import { CaseLookupResult, Judgment, UserCase, CourtSitting } from "@/lib/types";
 import { apiClient } from "@/lib/api";
 import { NotifModal, type NotifSettings } from "@/components/NotifModal";
@@ -30,7 +30,7 @@ interface DocketSectionProps {
 
 /* ── Helpers ── */
 
-const TODAY = new Date().toISOString().split("T")[0];
+const TODAY = todayJamaica();
 
 function getStatusColor(nextSitting: CourtSitting | null): string {
   if (!nextSitting?.event_date) return "bg-foreground/20";

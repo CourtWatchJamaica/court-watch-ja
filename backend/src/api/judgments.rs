@@ -56,7 +56,7 @@ pub async fn case_lookup(
     )
     .await?;
 
-    let today = chrono::Local::now().date_naive();
+    let today = crate::utils::jamaica::today();
     let has_upcoming = s_rows.iter().any(|s| s.event_date.map(|d| d >= today).unwrap_or(false));
     let has_past = s_rows.iter().any(|s| s.event_date.map(|d| d < today).unwrap_or(false));
     let found = !j_rows.is_empty() || !s_rows.is_empty();

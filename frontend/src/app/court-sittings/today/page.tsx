@@ -8,6 +8,7 @@ import SittingCard from "@/components/SittingCard";
 import { apiClient } from "@/lib/api";
 import type { CourtSitting, ParishCourtCase } from "@/lib/types";
 import { PARISH_COURT_ENABLED } from "@/lib/features";
+import { todayJamaica } from "@/lib/dates";
 import { useTracking } from "@/lib/tracking-context";
 import { ArrowLeft, Calendar, Scale, Building2, Gavel, Search, X } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -52,8 +53,7 @@ const COURT_CONFIG: Record<
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 function getWeekMonday(): string {
-  const str = new Date().toLocaleDateString("en-CA");
-  const [y, m, d] = str.split("-").map(Number);
+  const [y, m, d] = todayJamaica().split("-").map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   const day = date.getUTCDay();
   date.setUTCDate(date.getUTCDate() + (day === 0 ? -6 : 1 - day));
@@ -122,7 +122,7 @@ function TodaySittingsPage() {
   const [query, setQuery] = useState("");
   const [courtFilter, setCourtFilter] = useState<CourtGroup | null>(null);
 
-  const today = useMemo(() => new Date().toLocaleDateString("en-CA"), []);
+  const today = useMemo(() => todayJamaica(), []);
   const todayLabel = useMemo(
     () =>
       new Date().toLocaleDateString("en-JM", {
@@ -130,6 +130,7 @@ function TodaySittingsPage() {
         year: "numeric",
         month: "long",
         day: "numeric",
+        timeZone: "America/Jamaica",
       }),
     [],
   );
