@@ -11,72 +11,12 @@ import { useTracking } from "@/lib/tracking-context";
 import { apiClient } from "@/lib/api";
 import type { CourtSitting } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { formatDateOnly, todayJamaica } from "@/lib/dates";
+import { CPR_TASKS, calcDeadline, formatLongDate } from "@/lib/court-deadlines";
 
 /* ── Types ── */
 
 type Tool = "deadline" | "paye" | "fees";
-
-interface CprTask {
-  id: string;
-  label: string;
-  days: number;
-  direction: "before" | "after";
-  dateLabel: string;
-  description: string;
-}
-
-/* ── CPR Task Definitions ── */
-
-const CPR_TASKS: CprTask[] = [
-  {
-    id: "list_docs",
-    label: "File List of Documents",
-    days: 42,
-    direction: "before",
-    dateLabel: "Hearing Date",
-    description: "42 working days before hearing (CPR r. 29.7)",
-  },
-  {
-    id: "witness_stmts",
-    label: "Serve Witness Statements",
-    days: 56,
-    direction: "before",
-    dateLabel: "Hearing Date",
-    description: "56 working days before hearing (CPR r. 29.8)",
-  },
-  {
-    id: "skeleton_args",
-    label: "File Skeleton Arguments",
-    days: 28,
-    direction: "before",
-    dateLabel: "Hearing Date",
-    description: "28 working days before hearing (CPR r. 36.10)",
-  },
-  {
-    id: "trial_bundle",
-    label: "File Trial Bundle",
-    days: 21,
-    direction: "before",
-    dateLabel: "Hearing Date",
-    description: "21 working days before hearing (CPR r. 36.3)",
-  },
-  {
-    id: "file_defence",
-    label: "File Defence",
-    days: 28,
-    direction: "after",
-    dateLabel: "Date of Service of Claim",
-    description: "28 working days after service of claim (CPR r. 10.3)",
-  },
-  {
-    id: "custom",
-    label: "Custom Deadline",
-    days: 0,
-    direction: "before",
-    dateLabel: "Reference Date",
-    description: "Enter your own number of working days before a date",
-  },
-];
 
 /* ── Court Fees Data ── */
 
@@ -111,130 +51,6 @@ const COURT_FEES_SECTIONS = [
     ],
   },
 ];
-
-/* ── Holiday Utilities ── */
-
-function dateToYMD(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function easterSunday(year: number): Date {
-  const a = year % 19;
-  const b = Math.floor(year / 100);
-  const c = year % 100;
-  const d = Math.floor(b / 4);
-  const e = b % 4;
-  const f = Math.floor((b + 8) / 25);
-  const g = Math.floor((b - f + 1) / 3);
-  const h = (19 * a + b - d - g + 15) % 30;
-  const i = Math.floor(c / 4);
-  const k = c % 4;
-  const l = (32 + 2 * e + 2 * i - h - k) % 7;
-  const m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const month = Math.floor((h + l - 7 * m + 114) / 31);
-  const day = ((h + l - 7 * m + 114) % 31) + 1;
-  return new Date(year, month - 1, day);
-}
-
-function buildHolidaySet(year: number): Set<string> {
-  const s = new Set<string>();
-  const add = (d: Date) => s.add(dateToYMD(d));
-
-  add(new Date(year, 0, 1));   // New Year's Day
-  add(new Date(year, 4, 23));  // Labour Day
-  add(new Date(year, 7, 1));   // Emancipation Day
-  add(new Date(year, 7, 6));   // Independence Day
-  add(new Date(year, 11, 25)); // Christmas Day
-  add(new Date(year, 11, 26)); // Boxing Day
-
-  const easter = easterSunday(year);
-  const ashWed = new Date(easter); ashWed.setDate(easter.getDate() - 46);
-  const goodFri = new Date(easter); goodFri.setDate(easter.getDate() - 2);
-  const easterMon = new Date(easter); easterMon.setDate(easter.getDate() + 1);
-  add(ashWed); add(goodFri); add(easterMon);
-
-  // National Heroes Day: 3rd Monday of October
-  const oct1 = new Date(year, 9, 1);
-  const dow = oct1.getDay();
-  const daysToFirstMon = dow === 1 ? 0 : (8 - dow) % 7;
-  add(new Date(year, 9, 1 + daysToFirstMon + 14));
-
-  return s;
-}
-
-const holidayCache = new Map<number, Set<string>>();
-function isJamaicanHoliday(d: Date): boolean {
-  const y = d.getFullYear();
-  if (!holidayCache.has(y)) holidayCache.set(y, buildHolidaySet(y));
-  return holidayCache.get(y)!.has(dateToYMD(d));
-}
-
-function isWeekend(d: Date): boolean {
-  const dow = d.getDay();
-  return dow === 0 || dow === 6;
-}
-
-/* ── Deadline Logic ── */
-
-interface DeadlineResult {
-  deadlineDate: Date;
-  workingDaysFromToday: number;
-  steps: string[];
-  isPast: boolean;
-  isUrgent: boolean;
-}
-
-function addWorkingDays(from: Date, days: number, dir: 1 | -1): Date {
-  const result = new Date(from);
-  let remaining = days;
-  while (remaining > 0) {
-    result.setDate(result.getDate() + dir);
-    if (!isWeekend(result) && !isJamaicanHoliday(result)) remaining--;
-  }
-  return result;
-}
-
-function countWorkingDays(from: Date, to: Date): number {
-  const past = to < from;
-  const [start, end] = past ? [to, from] : [from, to];
-  const cursor = new Date(start);
-  let count = 0;
-  while (cursor < end) {
-    cursor.setDate(cursor.getDate() + 1);
-    if (!isWeekend(cursor) && !isJamaicanHoliday(cursor)) count++;
-  }
-  return past ? -count : count;
-}
-
-function calcDeadline(
-  refDate: string,
-  task: CprTask,
-  customDays: number,
-): DeadlineResult | null {
-  if (!refDate) return null;
-  const days = task.id === "custom" ? customDays : task.days;
-  if (days <= 0) return null;
-
-  const ref = new Date(refDate + "T00:00:00");
-  const dir: 1 | -1 = task.direction === "before" ? -1 : 1;
-  const deadline = addWorkingDays(ref, days, dir);
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const workingDiff = countWorkingDays(today, deadline);
-  const isPast = deadline < today;
-  const isUrgent = !isPast && workingDiff <= 5;
-
-  const dirLabel = task.direction === "before" ? "before" : "after";
-  const steps = [
-    `Reference: ${ref.toLocaleDateString("en-JM", { day: "numeric", month: "long", year: "numeric" })}`,
-    `Count ${days} working days ${dirLabel}, skipping weekends & public holidays`,
-    `Deadline: ${deadline.toLocaleDateString("en-JM", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}`,
-  ];
-
-  return { deadlineDate: deadline, workingDaysFromToday: workingDiff, steps, isPast, isUrgent };
-}
 
 /* ── PAYE 2025 ── */
 
@@ -364,8 +180,8 @@ function DonutChart({ data }: { data: PAYEResult }) {
 /* ── Tool: Court Deadline Calculator ── */
 
 function DeadlineCalculator({ sittingIds }: { sittingIds: Set<number> }) {
-  const todayStr = dateToYMD(new Date());
-  const [taskId, setTaskId] = useState("list_docs");
+  const todayStr = todayJamaica();
+  const [taskId, setTaskId] = useState(CPR_TASKS[0].id);
   const [refDate, setRefDate] = useState("");
   const [customDays, setCustomDays] = useState(14);
   const [trackedSittings, setTrackedSittings] = useState<CourtSitting[]>([]);
@@ -385,12 +201,12 @@ function DeadlineCalculator({ sittingIds }: { sittingIds: Set<number> }) {
 
   const task = CPR_TASKS.find((t) => t.id === taskId)!;
   const result = useMemo(
-    () => calcDeadline(refDate, task, customDays),
-    [refDate, task, customDays],
+    () => calcDeadline(refDate, task, customDays, todayStr),
+    [refDate, task, customDays, todayStr],
   );
 
   const handleClear = () => {
-    setRefDate(""); setTaskId("list_docs"); setCustomDays(14); setShowTracked(false);
+    setRefDate(""); setTaskId(CPR_TASKS[0].id); setCustomDays(14); setShowTracked(false);
   };
 
   const handleCopyDeadline = () => {
@@ -398,8 +214,8 @@ function DeadlineCalculator({ sittingIds }: { sittingIds: Set<number> }) {
     const text = [
       `Task: ${task.label}`,
       result.steps[0],
-      `Deadline: ${result.deadlineDate.toLocaleDateString("en-JM", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}`,
-      `Working days: ${result.isPast ? `${Math.abs(result.workingDaysFromToday)} days ago (PASSED)` : `${result.workingDaysFromToday} days remaining`}`,
+      `Deadline: ${formatLongDate(result.deadline)}`,
+      `${result.unit === "working" ? "Working" : "Calendar"} days: ${result.isPast ? `${Math.abs(result.daysFromToday)} days ago (PASSED)` : `${result.daysFromToday} days remaining`}`,
     ].join("\n");
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
@@ -499,22 +315,24 @@ function DeadlineCalculator({ sittingIds }: { sittingIds: Set<number> }) {
               </span>
             </div>
             <span className="text-[12px] font-bold text-gray-800 dark:text-white">
-              {result.deadlineDate.toLocaleDateString("en-JM", {
+              {formatDateOnly(result.deadline, {
                 day: "numeric", month: "short", year: "numeric",
               })}
             </span>
           </div>
 
           <div className="flex justify-between text-[12px]">
-            <span className="text-gray-500 dark:text-white/50">Working days remaining</span>
+            <span className="text-gray-500 dark:text-white/50">
+              {result.unit === "working" ? "Working" : "Calendar"} days remaining
+            </span>
             <span className={cn(
               "font-bold",
               result.isPast ? "text-red-500" :
               result.isUrgent ? "text-amber-500" : "text-[#009B3A]",
             )}>
               {result.isPast
-                ? `${Math.abs(result.workingDaysFromToday)} days ago`
-                : `${result.workingDaysFromToday} days`}
+                ? `${Math.abs(result.daysFromToday)} days ago`
+                : `${result.daysFromToday} days`}
             </span>
           </div>
 
@@ -556,8 +374,10 @@ function DeadlineCalculator({ sittingIds }: { sittingIds: Set<number> }) {
       </button>
 
       <p className="text-[10px] text-gray-500 dark:text-white/55 italic leading-relaxed">
-        Weekends, Ash Wednesday, Good Friday, Easter Monday, National Heroes Day, and other
-        Jamaican statutory holidays are excluded. Always verify deadlines with a qualified attorney.
+        {task.unit === "working"
+          ? "Weekends, Ash Wednesday, Good Friday, Easter Monday, National Heroes Day, and other Jamaican statutory holidays are excluded."
+          : "Weekends and public holidays count. If the last day is one, the next open day is used. Different rules can apply, for example if the particulars were served later or the claim was served outside Jamaica."}{" "}
+        Always verify deadlines with a qualified attorney.
       </p>
     </div>
   );
