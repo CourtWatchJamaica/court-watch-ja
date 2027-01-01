@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { generateSEO } from "@/lib/seo";
 import LegalStructuredData from "@/components/LegalStructuredData";
+import ParishCourtUnavailable from "@/components/ParishCourtUnavailable";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 import CourtPageClient from "./CourtPageClient";
 
 const SLUG_TO_COURT: Record<string, string> = {
@@ -26,6 +28,17 @@ export async function generateMetadata({
   const { slug } = await params;
   const court = SLUG_TO_COURT[slug];
 
+  if (court === "Parish Court" && !PARISH_COURT_ENABLED) {
+    return {
+      ...generateSEO({
+        title: "Currently unavailable",
+        description: "Parish Court listings are currently unavailable on CourtWatch JA.",
+        path: `/court/${slug}`,
+      }),
+      robots: { index: false, follow: false },
+    };
+  }
+
   if (!court) {
     return generateSEO({
       title: "Jamaican Court",
@@ -49,6 +62,10 @@ export default async function CourtPage({
 }) {
   const { slug } = await params;
   const court = SLUG_TO_COURT[slug];
+
+  if (court === "Parish Court" && !PARISH_COURT_ENABLED) {
+    return <ParishCourtUnavailable />;
+  }
 
   return (
     <>

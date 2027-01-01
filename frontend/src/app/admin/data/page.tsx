@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { apiClient } from "@/lib/api";
-import { CourtSitting, Judgment } from "@/lib/types";
+import { AdminParishListing, CourtSitting, Judgment } from "@/lib/types";
 import { downloadCsv } from "@/lib/csv";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   Database,
   Download,
+  Eye,
+  EyeOff,
   Pencil,
   Trash2,
   Check,
@@ -33,7 +35,12 @@ function useDebounced<T>(value: T, ms: number): T {
 
 type SortOrder = "newest" | "oldest";
 
-type Tab = "judgments" | "sittings";
+type Tab = "judgments" | "sittings" | "parish";
+const TAB_LABELS: Record<Tab, string> = {
+  judgments: "Judgments",
+  sittings: "Sittings",
+  parish: "Parish listings",
+};
 const PAGE_SIZE = 50;
 const COURTS = ["Supreme Court", "Court of Appeal", "Parish Court"];
 // Must match court_sittings.court_division values in the database exactly —
@@ -1066,6 +1073,194 @@ function SittingsTab() {
   );
 }
 
+// ── Parish listings tab: hide or unhide one listing ────────────────────────
+
+function ParishListingsTab() {
+  const [searchInput, setSearchInput] = useState("");
+  const search = useDebounced(searchInput, 350);
+  const [hiddenOnly, setHiddenOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [reload, setReload] = useState(0);
+  const [result, setResult] = useState<{
+    listings: AdminParishListing[];
+    total: number;
+    enabled: boolean;
+  } | null>(null);
+  const [hiding, setHiding] = useState<AdminParishListing | null>(null);
+  const [reason, setReason] = useState("");
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stale = false;
+    apiClient
+      .adminListParishListings({
+        q: search || undefined,
+        hidden_only: hiddenOnly,
+        page,
+        limit: PAGE_SIZE,
+      })
+      .then((res) => {
+        if (stale) return;
+        setResult({
+          listings: res.listings,
+          total: res.total,
+          enabled: res.parish_court_enabled,
+        });
+        setError(null);
+      })
+      .catch((e) => {
+        if (!stale) setError(e instanceof Error ? e.message : "Load failed");
+      });
+    return () => {
+      stale = true;
+    };
+  }, [search, hiddenOnly, page, reload]);
+
+  const run = async (id: number, action: () => Promise<unknown>) => {
+    setBusyId(id);
+    try {
+      await action();
+      setHiding(null);
+      setReason("");
+      setReload((n) => n + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Update failed");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const total = result?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  return (
+    <div>
+      {hiding && (
+        <Modal title="Hide this listing?" onClose={() => setHiding(null)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(hiding.id, () => apiClient.adminHideParishListing(hiding.id, reason.trim()));
+            }}
+            className="space-y-4"
+          >
+            <p className="text-sm text-white/70">
+              {hiding.accused_name ?? "No name"} · {hiding.offence ?? "No offence"} · {hiding.parish}
+            </p>
+            <p className="text-xs text-white/60">
+              It will be hidden from every user, for every week it was listed, and the scraper
+              will not add it again. You can undo this.
+            </p>
+            <Field label="Reason (optional, admins only)">
+              <input
+                className={inputCls}
+                value={reason}
+                maxLength={500}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="e.g. Removal request by email"
+              />
+            </Field>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setHiding(null)} className="min-h-[44px] rounded-xl px-4 text-sm text-white/70 hover:bg-white/[0.05] hover:text-white transition-colors">Cancel</button>
+              <button type="submit" disabled={busyId !== null} className="min-h-[44px] flex items-center gap-2 rounded-xl bg-[#009B3A] px-5 text-sm font-semibold text-white hover:bg-[#009B3A]/85 disabled:opacity-50 transition-colors">
+                {busyId !== null && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Hide listing
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {error && (
+        <div className="mb-3 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-400">{error}</div>
+      )}
+      {result && !result.enabled && (
+        <div className="mb-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-white/70">
+          Parish Court listings are switched off, so users cannot see any of these. Anything you
+          hide here stays hidden if they are switched on later.
+        </div>
+      )}
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/55 pointer-events-none" />
+          <input
+            value={searchInput}
+            onChange={(e) => { setSearchInput(e.target.value); setPage(1); }}
+            placeholder="Search name, offence, or parish…"
+            className="h-[44px] w-full rounded-xl border border-white/[0.08] bg-[#0e0e1a] pl-9 pr-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-[#009B3A]/50 transition-colors"
+          />
+        </div>
+        <label className="flex min-h-[44px] items-center gap-2 px-2 text-sm text-white/70">
+          <input
+            type="checkbox"
+            checked={hiddenOnly}
+            onChange={(e) => { setHiddenOnly(e.target.checked); setPage(1); }}
+            className="accent-[#009B3A]"
+          />
+          Hidden only
+        </label>
+      </div>
+
+      <div className="rounded-lg border border-white/[0.07] bg-[#0e0e1a] overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-white/[0.06]">
+                {["ID", "Name", "Offence", "Parish", "Week of", "Reason", ""].map((h, i) => (
+                  <th key={i} className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-[0.15em] text-white/60">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.04]">
+              {result?.listings.map((l) => (
+                <tr key={l.id} className={l.hidden_at ? "opacity-60" : "hover:bg-white/[0.02]"}>
+                  <td className="px-4 py-2 font-mono text-[10px] text-white/55">{l.id}</td>
+                  <td className="px-4 py-2 text-xs text-white/80">{l.accused_name ?? "—"}</td>
+                  <td className="px-4 py-2 text-xs text-white/60">{l.offence ?? "—"}</td>
+                  <td className="px-4 py-2 text-xs text-white/60">{l.parish}</td>
+                  <td className="px-4 py-2 font-mono text-[10px] text-white/55">{l.week_of ?? "—"}</td>
+                  <td className="px-4 py-2 text-xs text-white/60">{l.hidden_at ? l.hidden_reason ?? "Hidden" : ""}</td>
+                  <td className="px-4 py-2">
+                    <button
+                      disabled={busyId !== null}
+                      onClick={() =>
+                        l.hidden_at
+                          ? run(l.id, () => apiClient.adminUnhideParishListing(l.id))
+                          : setHiding(l)
+                      }
+                      className="min-h-[44px] flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white/70 hover:bg-white/[0.06] hover:text-white disabled:opacity-50 transition-colors"
+                    >
+                      {l.hidden_at ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                      {l.hidden_at ? "Unhide" : "Hide"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {(!result || result.listings.length === 0) && !error && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-xs text-white/60">
+                    {result ? "No listings match." : "Loading…"}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        onPrev={() => setPage((p) => Math.max(1, p - 1))}
+        onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+      />
+    </div>
+  );
+}
+
 // ── Page ───────────────────────────────────────────────────────────────────
 
 export default function AdminDataPage() {
@@ -1084,7 +1279,7 @@ export default function AdminDataPage() {
       </div>
 
       <div className="mb-5 flex gap-1 rounded-xl border border-white/[0.06] bg-[#0e0e1a] p-1 w-fit">
-        {(["judgments", "sittings"] as Tab[]).map((t) => (
+        {(["judgments", "sittings", "parish"] as Tab[]).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -1092,12 +1287,14 @@ export default function AdminDataPage() {
               tab === t ? "bg-white/[0.07] text-white" : "text-white/70 hover:text-white/90"
             }`}
           >
-            {t.charAt(0).toUpperCase() + t.slice(1)}
+            {TAB_LABELS[t]}
           </button>
         ))}
       </div>
 
-      {tab === "judgments" ? <JudgmentsTab /> : <SittingsTab />}
+      {tab === "judgments" && <JudgmentsTab />}
+      {tab === "sittings" && <SittingsTab />}
+      {tab === "parish" && <ParishListingsTab />}
     </div>
   );
 }

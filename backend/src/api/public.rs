@@ -36,7 +36,8 @@ pub async fn get_case_history(
     let case_number = case_number.to_uppercase();
     let (judgment, sittings) = tokio::join!(
         queries::get_judgment_by_case_number(&state.db, &case_number),
-        queries::get_sittings_for_case(&state.db, &case_number),
+        // No login here, so never include Parish Court rows.
+        queries::get_sittings_for_case(&state.db, &case_number, false),
     );
     Ok(Json(CaseHistoryResponse {
         case_number,

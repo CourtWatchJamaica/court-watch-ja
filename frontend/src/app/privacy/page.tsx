@@ -126,6 +126,30 @@ export default function PrivacyPage() {
             </p>
           </section>
 
+          <section id="corrections">
+            <h2 className="text-lg font-bold tracking-[-0.02em] text-white mb-3">Request a Correction or Removal</h2>
+            <p>
+              If a court listing or record on CourtWatch JA names you and is
+              wrong, out of date, or you want us to consider hiding it, email{" "}
+              <a
+                href="mailto:courtwatchjamaica@protonmail.com?subject=Correction%20or%20removal%20request"
+                className="text-[#009B3A] hover:underline"
+              >
+                courtwatchjamaica@protonmail.com
+              </a>
+              . You do not need an account. Please include:
+            </p>
+            <ul className="mt-3 space-y-2 list-disc list-inside text-white/55">
+              <li>A link to the page, or the name, court and date shown.</li>
+              <li>What is wrong, or why you want it removed.</li>
+              <li>Any court document that supports your request, if you have one.</li>
+            </ul>
+            <p className="mt-3">
+              We can correct or hide what appears on CourtWatch JA. We cannot
+              change the court&apos;s own records or website.
+            </p>
+          </section>
+
           <section>
             <h2 className="text-lg font-bold tracking-[-0.02em] text-white mb-3">Contact</h2>
             <p>

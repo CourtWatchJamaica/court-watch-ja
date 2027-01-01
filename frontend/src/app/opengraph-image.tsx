@@ -1,5 +1,6 @@
 import { ImageResponse } from "next/og";
 import { OG_LOGO_DATA_URI } from "./og-logo";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 export const runtime = "edge";
 export const alt = "CourtWatch JA — Jamaican Legal Case Tracker";
@@ -85,8 +86,8 @@ export default function Image() {
           <span>Supreme Court</span>
           <span>·</span>
           <span>Court of Appeal</span>
-          <span>·</span>
-          <span>Parish Court</span>
+          {PARISH_COURT_ENABLED && <span>·</span>}
+          {PARISH_COURT_ENABLED && <span>Parish Court</span>}
         </div>
 
         {/* Jamaican flag stripe */}

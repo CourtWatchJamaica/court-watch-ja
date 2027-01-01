@@ -1318,6 +1318,7 @@ fn sitting_field_matches_judge(field: &str, judge_name: &str) -> bool {
 pub async fn get_sittings_by_judge(
     pool: &PgPool,
     judge_name: &str,
+    show_parish: bool,
 ) -> sqlx::Result<Vec<CourtSitting>> {
     let (_, sig) = judge_name_tokens(judge_name);
     let Some(surname) = sig.last() else {
@@ -1325,12 +1326,14 @@ pub async fn get_sittings_by_judge(
     };
 
     // Cheap SQL prefilter on the primary surname, exact matching in Rust.
-    let candidates = sqlx::query_as::<_, CourtSitting>(
+    let shown = parish_sittings_clause(show_parish, "court_division");
+    let candidates = sqlx::query_as::<_, CourtSitting>(&format!(
         "SELECT * FROM court_sittings
          WHERE judge_name IS NOT NULL AND judge_name ILIKE $1
+           AND {shown}
          ORDER BY event_date DESC NULLS LAST, event_time ASC
-         LIMIT 500",
-    )
+         LIMIT 500"
+    ))
     .bind(format!("%{surname}%"))
     .fetch_all(pool)
     .await?;
@@ -1380,7 +1383,11 @@ pub async fn get_co_judges(pool: &PgPool, judge_id: i32) -> sqlx::Result<Vec<CoJ
 
 // ── User Cases ─────────────────────────────────────────────────────────────
 
-pub async fn get_user_cases(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<UserCase>> {
+pub async fn get_user_cases(
+    pool: &PgPool,
+    user_id: i32,
+    show_parish: bool,
+) -> sqlx::Result<Vec<UserCase>> {
     sqlx::query_as::<_, UserCase>(
         "SELECT uc.id, uc.user_id, uc.case_id, uc.case_type, uc.case_number,
                 uc.last_event_date, uc.last_event_time, uc.created_at, uc.last_status,
@@ -1388,9 +1395,11 @@ pub async fn get_user_cases(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<Use
          FROM user_cases uc
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
          WHERE uc.user_id = $1
+           AND ($2 OR uc.case_type <> 'parish_court')
          ORDER BY uc.created_at DESC",
     )
     .bind(user_id)
+    .bind(show_parish)
     .fetch_all(pool)
     .await
 }
@@ -1580,8 +1589,13 @@ pub async fn get_case_notify_settings(
 
 // ── Notifications ──────────────────────────────────────────────────────────
 
-pub async fn get_notifications(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<Notification>> {
-    sqlx::query_as::<_, Notification>(
+pub async fn get_notifications(
+    pool: &PgPool,
+    user_id: i32,
+    show_parish: bool,
+) -> sqlx::Result<Vec<Notification>> {
+    let shown = parish_notification_clause(show_parish, "n");
+    sqlx::query_as::<_, Notification>(&format!(
         r#"SELECT n.id, n.user_id, n.case_id, n."type", n.sent_at, n.read_at,
                   n.archived_at, n.title, n.message, n.link, n.severity,
                   COALESCE(cs.case_number, j.case_number) AS case_number
@@ -1594,9 +1608,10 @@ pub async fn get_notifications(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<
                  AND n.type IN ('new_judgment','case_available')
            WHERE n.user_id = $1
              AND n.archived_at IS NULL
+             AND {shown}
            ORDER BY n.sent_at DESC
-           LIMIT 100"#,
-    )
+           LIMIT 100"#
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -1635,10 +1650,16 @@ pub async fn create_welcome_notification(pool: &PgPool, user_id: i32) -> sqlx::R
     Ok(())
 }
 
-pub async fn get_unread_notification_count(pool: &PgPool, user_id: i32) -> sqlx::Result<i64> {
-    sqlx::query_scalar(
-        "SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL AND archived_at IS NULL",
-    )
+pub async fn get_unread_notification_count(
+    pool: &PgPool,
+    user_id: i32,
+    show_parish: bool,
+) -> sqlx::Result<i64> {
+    let shown = parish_notification_clause(show_parish, "n");
+    sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM notifications n
+         WHERE n.user_id = $1 AND n.read_at IS NULL AND n.archived_at IS NULL AND {shown}"
+    ))
     .bind(user_id)
     .fetch_one(pool)
     .await
@@ -1685,8 +1706,38 @@ fn sitting_court_filter(court: &str) -> &'static str {
     }
 }
 
+/// SQL condition that drops Parish Court rows from `court_sittings` unless
+/// `show_parish` is set.  `col` is the (optionally aliased) division column.
+///
+/// Older scraper versions stored some Parish Court hearings in this table, so
+/// hiding `parish_court_cases` alone would not hide everything.
+fn parish_sittings_clause(show_parish: bool, col: &str) -> String {
+    if show_parish {
+        "TRUE".to_string()
+    } else {
+        format!("COALESCE({col}, '') NOT ILIKE '%Parish%'")
+    }
+}
+
+/// SQL condition that drops "parish_status_changed" notifications, whose text
+/// names the accused, unless listings are on and this one is not hidden.
+/// `n` is the alias of the notifications table.
+fn parish_notification_clause(show_parish: bool, n: &str) -> String {
+    if show_parish {
+        format!(
+            "({n}.type IS DISTINCT FROM 'parish_status_changed'
+              OR EXISTS (SELECT 1 FROM {VISIBLE_PARISH_CASES}
+                         WHERE visible_parish_cases.id = {n}.case_id))"
+        )
+    } else {
+        format!("{n}.type IS DISTINCT FROM 'parish_status_changed'")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn list_court_sittings(
     pool: &PgPool,
+    show_parish: bool,
     query: Option<&str>,
     date_from: Option<NaiveDate>,
     date_to: Option<NaiveDate>,
@@ -1699,11 +1750,12 @@ pub async fn list_court_sittings(
     use sqlx::QueryBuilder;
 
     let offset = (page - 1).max(0) * limit;
+    let shown = parish_sittings_clause(show_parish, "court_division");
     let has_fts = query.map_or(false, |q| !q.trim().is_empty());
 
     // ── COUNT ──────────────────────────────────────────────────────────────
     let mut cq: QueryBuilder<sqlx::Postgres> =
-        QueryBuilder::new("SELECT COUNT(*) FROM court_sittings WHERE 1=1");
+        QueryBuilder::new(format!("SELECT COUNT(*) FROM court_sittings WHERE {shown}"));
     if has_fts {
         cq.push(" AND search_vector @@ websearch_to_tsquery('english', ");
         cq.push_bind(query.unwrap().trim());
@@ -1740,11 +1792,13 @@ pub async fn list_court_sittings(
              websearch_to_tsquery('english', "
         ));
         qb.push_bind(q);
-        qb.push("), 'StartSel=[[, StopSel=]], MaxWords=15, MinWords=5') AS snippet \
-              FROM court_sittings WHERE 1=1");
+        qb.push(format!(
+            "), 'StartSel=[[, StopSel=]], MaxWords=15, MinWords=5') AS snippet \
+              FROM court_sittings WHERE {shown}"
+        ));
         qb
     } else {
-        QueryBuilder::new(format!("SELECT {S} FROM court_sittings WHERE 1=1"))
+        QueryBuilder::new(format!("SELECT {S} FROM court_sittings WHERE {shown}"))
     };
 
     if has_fts {
@@ -1798,10 +1852,16 @@ pub async fn list_court_sittings(
 }
 
 
-pub async fn get_today_sittings(pool: &PgPool) -> sqlx::Result<Vec<CourtSitting>> {
+pub async fn get_today_sittings(
+    pool: &PgPool,
+    show_parish: bool,
+) -> sqlx::Result<Vec<CourtSitting>> {
+    let shown = parish_sittings_clause(show_parish, "court_division");
     let sql = format!(
         "SELECT {S} FROM court_sittings
-         WHERE event_date = (NOW() AT TIME ZONE 'America/Jamaica')::date ORDER BY event_time NULLS LAST"
+         WHERE event_date = (NOW() AT TIME ZONE 'America/Jamaica')::date
+           AND {shown}
+         ORDER BY event_time NULLS LAST"
     );
     sqlx::query_as::<_, CourtSitting>(&sql).fetch_all(pool).await
 }
@@ -2178,15 +2238,21 @@ pub async fn search_court_sittings(
 pub async fn get_court_sitting_by_id(
     pool: &PgPool,
     id: i32,
+    show_parish: bool,
 ) -> sqlx::Result<Option<CourtSitting>> {
-    let sql = format!("SELECT {S} FROM court_sittings WHERE id = $1");
+    let shown = parish_sittings_clause(show_parish, "court_division");
+    let sql = format!("SELECT {S} FROM court_sittings WHERE id = $1 AND {shown}");
     sqlx::query_as::<_, CourtSitting>(&sql)
         .bind(id)
         .fetch_optional(pool)
         .await
 }
 
-pub async fn get_court_stats(pool: &PgPool, court: &str) -> sqlx::Result<CourtStats> {
+pub async fn get_court_stats(
+    pool: &PgPool,
+    court: &str,
+    show_parish: bool,
+) -> sqlx::Result<CourtStats> {
     let total_judgments: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM judgments WHERE court = $1")
             .bind(court)
@@ -2199,7 +2265,11 @@ pub async fn get_court_stats(pool: &PgPool, court: &str) -> sqlx::Result<CourtSt
             .fetch_one(pool)
             .await?;
 
-    let filter = sitting_court_filter(court);
+    let filter = format!(
+        "{} AND {}",
+        sitting_court_filter(court),
+        parish_sittings_clause(show_parish, "court_division")
+    );
 
     let total_sittings_sql = format!("SELECT COUNT(*) FROM court_sittings WHERE {filter}");
     let total_sittings: i64 = sqlx::query_scalar(&total_sittings_sql)
@@ -2235,7 +2305,11 @@ pub async fn get_court_stats(pool: &PgPool, court: &str) -> sqlx::Result<CourtSt
 /// Sitting notifications: any tracked sitting whose event_date or event_time
 /// differs from the last known values stored in user_cases.  After notifying,
 /// the stored values are updated so the same change isn't re-reported.
-pub async fn check_notifications(pool: &PgPool) {
+///
+/// Nothing is generated from Parish Court data unless `show_parish` is set.
+pub async fn check_notifications(pool: &PgPool, show_parish: bool) {
+    let shown = parish_sittings_clause(show_parish, "cs.court_division");
+
     // ── Judgment notifications ────────────────────────────────────────────
     #[derive(sqlx::FromRow)]
     struct JudgmentPair {
@@ -2302,7 +2376,7 @@ pub async fn check_notifications(pool: &PgPool) {
         event_time: Option<NaiveTime>,
     }
 
-    let changed: Vec<SittingChange> = match sqlx::query_as(
+    let changed: Vec<SittingChange> = match sqlx::query_as(&format!(
         // Guard: skip cases where a sitting_changed was already sent in the last
         // 23 hours.  This prevents re-notification if the last_event_date UPDATE
         // failed mid-run, and handles concurrent check_notifications calls.
@@ -2316,6 +2390,7 @@ pub async fn check_notifications(pool: &PgPool) {
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
          WHERE uc.case_type = 'sitting'
            AND COALESCE(ucs.notify_immediately, TRUE)
+           AND {shown}
            AND (uc.last_event_date IS DISTINCT FROM cs.event_date
                 OR uc.last_event_time IS DISTINCT FROM cs.event_time)
            AND NOT EXISTS (
@@ -2324,8 +2399,8 @@ pub async fn check_notifications(pool: &PgPool) {
                  AND n.case_id = uc.case_id
                  AND n.type    = 'sitting_changed'
                  AND n.sent_at > NOW() - INTERVAL '23 hours'
-           )",
-    )
+           )"
+    ))
     .fetch_all(pool)
     .await
     {
@@ -2392,27 +2467,29 @@ pub async fn check_notifications(pool: &PgPool) {
         status: Option<String>,
     }
 
-    let parish_changed: Vec<ParishStatusChange> = match sqlx::query_as(
+    let parish_changed: Vec<ParishStatusChange> = match sqlx::query_as(&format!(
         "SELECT uc.id AS uc_id,
                 uc.user_id,
                 uc.case_id,
-                pcc.accused_name,
-                pcc.parish,
-                pcc.status
+                visible_parish_cases.accused_name,
+                visible_parish_cases.parish,
+                visible_parish_cases.status
          FROM user_cases uc
-         JOIN parish_court_cases pcc ON pcc.id = uc.case_id
+         JOIN {VISIBLE_PARISH_CASES} ON visible_parish_cases.id = uc.case_id
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
          WHERE uc.case_type = 'parish_court'
+           AND $1
            AND COALESCE(ucs.notify_immediately, TRUE)
-           AND uc.last_status IS DISTINCT FROM pcc.status
+           AND uc.last_status IS DISTINCT FROM visible_parish_cases.status
            AND NOT EXISTS (
                SELECT 1 FROM notifications n
                WHERE n.user_id = uc.user_id
                  AND n.case_id = uc.case_id
                  AND n.type    = 'parish_status_changed'
                  AND n.sent_at > NOW() - INTERVAL '23 hours'
-           )",
-    )
+           )"
+    ))
+    .bind(show_parish)
     .fetch_all(pool)
     .await
     {
@@ -2475,7 +2552,7 @@ pub async fn check_notifications(pool: &PgPool) {
         case_id: i32,
     }
 
-    let day_before: Vec<ReminderPair> = match sqlx::query_as(
+    let day_before: Vec<ReminderPair> = match sqlx::query_as(&format!(
         // Dedup by (case_number, event_date) rather than case_id so that a
         // sitting row evicted and reinserted with a new id does not produce a
         // second reminder for the same calendar event.
@@ -2485,6 +2562,7 @@ pub async fn check_notifications(pool: &PgPool) {
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
          WHERE uc.case_type = 'sitting'
            AND uc.case_id IS NOT NULL
+           AND {shown}
            AND COALESCE(ucs.notify_day_before, TRUE)
            AND cs.event_date = (NOW() AT TIME ZONE 'America/Jamaica')::date + 1
            AND NOT EXISTS (
@@ -2495,8 +2573,8 @@ pub async fn check_notifications(pool: &PgPool) {
                  AND  cs2.case_number = cs.case_number
                  AND  cs2.event_date  = cs.event_date
                  AND  n.type          = 'sitting_reminder_1d'
-           )",
-    )
+           )"
+    ))
     .fetch_all(pool)
     .await
     {
@@ -2532,7 +2610,7 @@ pub async fn check_notifications(pool: &PgPool) {
     }
 
     // ── Sitting reminders — morning of ───────────────────────────────────
-    let morning_of: Vec<ReminderPair> = match sqlx::query_as(
+    let morning_of: Vec<ReminderPair> = match sqlx::query_as(&format!(
         // Same case_number+event_date dedup as sitting_reminder_1d above.
         "SELECT uc.user_id, uc.case_id
          FROM user_cases uc
@@ -2540,6 +2618,7 @@ pub async fn check_notifications(pool: &PgPool) {
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
          WHERE uc.case_type = 'sitting'
            AND uc.case_id IS NOT NULL
+           AND {shown}
            AND COALESCE(ucs.notify_morning_of, TRUE)
            AND cs.event_date = (NOW() AT TIME ZONE 'America/Jamaica')::date
            AND NOT EXISTS (
@@ -2550,8 +2629,8 @@ pub async fn check_notifications(pool: &PgPool) {
                  AND  cs2.case_number = cs.case_number
                  AND  cs2.event_date  = cs.event_date
                  AND  n.type          = 'sitting_reminder_morning'
-           )",
-    )
+           )"
+    ))
     .fetch_all(pool)
     .await
     {
@@ -2594,7 +2673,7 @@ pub async fn check_notifications(pool: &PgPool) {
         sitting_id: i32,
     }
 
-    let listed: Vec<CaseListed> = match sqlx::query_as(
+    let listed: Vec<CaseListed> = match sqlx::query_as(&format!(
         // DISTINCT ON ensures exactly ONE notification per (user, case_number)
         // even when a case has multiple sittings — previously the JOIN could
         // return N rows and fire N case_listed notifications for the same case.
@@ -2610,6 +2689,7 @@ pub async fn check_notifications(pool: &PgPool) {
          LEFT JOIN user_case_settings ucs ON ucs.user_case_id = uc.id
          WHERE  uc.case_id IS NULL
            AND  uc.case_number IS NOT NULL
+           AND  {shown}
            AND  COALESCE(ucs.notify_immediately, TRUE)
            AND  NOT EXISTS (
                     SELECT 1
@@ -2619,8 +2699,8 @@ pub async fn check_notifications(pool: &PgPool) {
                       AND  cs2.case_number = uc.case_number
                       AND  n.type          = 'case_listed'
                 )
-         ORDER BY uc.user_id, uc.case_number, cs.event_date ASC NULLS LAST",
-    )
+         ORDER BY uc.user_id, uc.case_number, cs.event_date ASC NULLS LAST"
+    ))
     .fetch_all(pool)
     .await
     {
@@ -3003,8 +3083,13 @@ pub async fn mark_email_verified(pool: &PgPool, user_id: i32) -> sqlx::Result<()
 /// Returns all cases a user is tracking, enriched with next-sitting metadata
 /// and unread notification count.  No new tables — purely derived from
 /// user_cases + court_sittings + judgments + notifications.
-pub async fn get_docket_list(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<DocketListItem>> {
-    sqlx::query_as::<_, DocketListItem>(
+pub async fn get_docket_list(
+    pool: &PgPool,
+    user_id: i32,
+    show_parish: bool,
+) -> sqlx::Result<Vec<DocketListItem>> {
+    let shown = parish_sittings_clause(show_parish, "court_division");
+    sqlx::query_as::<_, DocketListItem>(&format!(
         r#"SELECT
                uc.id                                                          AS user_case_id,
                COALESCE(uc.case_number, j.case_number, cs_src.case_number)   AS case_number,
@@ -3032,6 +3117,7 @@ pub async fn get_docket_list(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<Do
                FROM court_sittings
                WHERE case_number = COALESCE(uc.case_number, j.case_number, cs_src.case_number)
                  AND event_date >= (NOW() AT TIME ZONE 'America/Jamaica')::date
+                 AND {shown}
                ORDER BY event_date ASC
                LIMIT 1
            ) ns ON TRUE
@@ -3045,6 +3131,7 @@ pub async fn get_docket_list(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<Do
                SELECT title FROM court_sittings
                WHERE case_number = COALESCE(uc.case_number, j.case_number, cs_src.case_number)
                  AND title IS NOT NULL
+                 AND {shown}
                ORDER BY event_date DESC NULLS LAST
                LIMIT 1
            ) st ON TRUE
@@ -3065,8 +3152,8 @@ pub async fn get_docket_list(pool: &PgPool, user_id: i32) -> sqlx::Result<Vec<Do
            ) unread ON TRUE
            WHERE uc.user_id = $1
              AND COALESCE(uc.case_number, j.case_number, cs_src.case_number) IS NOT NULL
-           ORDER BY uc.created_at DESC"#,
-    )
+           ORDER BY uc.created_at DESC"#
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await
@@ -3104,9 +3191,11 @@ pub async fn get_user_case_id_for_case(
 pub async fn get_sittings_for_case(
     pool: &PgPool,
     case_number: &str,
+    show_parish: bool,
 ) -> sqlx::Result<Vec<CourtSitting>> {
+    let shown = parish_sittings_clause(show_parish, "court_division");
     let sql = format!(
-        "SELECT {S} FROM court_sittings WHERE case_number = $1 \
+        "SELECT {S} FROM court_sittings WHERE case_number = $1 AND {shown} \
          ORDER BY event_date ASC NULLS LAST, event_time ASC NULLS LAST"
     );
     sqlx::query_as::<_, CourtSitting>(&sql)
@@ -3154,16 +3243,19 @@ pub struct PendingEmailRow {
 /// no email).
 pub async fn claim_notifications_for_email(
     pool: &PgPool,
+    show_parish: bool,
 ) -> sqlx::Result<Vec<PendingEmailRow>> {
-    sqlx::query_as::<_, PendingEmailRow>(
+    let shown = parish_notification_clause(show_parish, "pending");
+    sqlx::query_as::<_, PendingEmailRow>(&format!(
         r#"WITH claimed AS (
                UPDATE notifications n
                SET    emailed_at = NOW()
                WHERE  n.id IN (
                    SELECT id
-                   FROM   notifications
+                   FROM   notifications pending
                    WHERE  emailed_at IS NULL
                      AND  sent_at > NOW() - INTERVAL '48 hours'
+                     AND  {shown}
                      AND  type IN (
                             'case_available',
                             'case_listed',
@@ -3173,7 +3265,7 @@ pub async fn claim_notifications_for_email(
                             'parish_status_changed',
                             'scan_complete'
                           )
-                   FOR UPDATE SKIP LOCKED
+                   FOR UPDATE OF pending SKIP LOCKED
                )
                RETURNING n.id, n.user_id, n.case_id, n.type, n.title, n.message, n.link
            )
@@ -3196,8 +3288,8 @@ pub async fn claim_notifications_for_email(
                  AND c.type IN ('case_listed', 'sitting_changed', 'sitting_reminder_1d', 'sitting_reminder_morning')
            LEFT JOIN judgments j
                   ON j.id = c.case_id
-                 AND c.type IN ('case_available')"#,
-    )
+                 AND c.type IN ('case_available')"#
+    ))
     .fetch_all(pool)
     .await
 }
@@ -3294,8 +3386,10 @@ pub async fn db_now(pool: &PgPool) -> sqlx::Result<NaiveDateTime> {
 pub async fn create_scan_complete_notifications(
     pool: &PgPool,
     since: NaiveDateTime,
+    show_parish: bool,
 ) -> sqlx::Result<u64> {
-    sqlx::query(
+    let shown = parish_notification_clause(show_parish, "recent");
+    sqlx::query(&format!(
         r#"INSERT INTO notifications (user_id, case_id, type, title, message, link, severity)
            SELECT u.id,
                   NULL,
@@ -3317,6 +3411,7 @@ pub async fn create_scan_complete_notifications(
            FROM   users u
            JOIN  (SELECT user_id, COUNT(*) AS cnt
                   FROM   user_cases
+                  WHERE  ($2 OR case_type <> 'parish_court')
                   GROUP  BY user_id) c ON c.user_id = u.id
            LEFT JOIN LATERAL (
                   SELECT MAX(sent_at) AS at
@@ -3325,8 +3420,9 @@ pub async fn create_scan_complete_notifications(
            ) last ON TRUE
            LEFT JOIN LATERAL (
                   SELECT COUNT(*) AS cnt
-                  FROM   notifications
+                  FROM   notifications recent
                   WHERE  user_id = u.id
+                    AND  {shown}
                     AND  sent_at >= COALESCE(last.at, $1)
                     AND  type IN ('new_judgment', 'case_available', 'case_listed',
                                   'sitting_changed', 'sitting_reminder_1d',
@@ -3340,9 +3436,10 @@ pub async fn create_scan_complete_notifications(
                                                WHEN 'daily'  THEN INTERVAL '20 hours'
                                                ELSE               INTERVAL '30 minutes'
                                           END
-                  )"#,
-    )
+                  )"#
+    ))
     .bind(since)
+    .bind(show_parish)
     .execute(pool)
     .await
     .map(|r| r.rows_affected())
@@ -3406,6 +3503,15 @@ pub async fn list_legal_news(
 }
 
 // ── Parish Court Cases ─────────────────────────────────────────────────────
+
+/// Parish Court listings that may be shown: everything except those an admin
+/// has hidden.  Use this in place of the bare table for anything a user sees.
+const VISIBLE_PARISH_CASES: &str = "(SELECT p.* FROM parish_court_cases p
+      WHERE NOT EXISTS (
+          SELECT 1 FROM parish_case_suppressions s
+          WHERE s.listing_key =
+                parish_listing_key(p.parish, p.accused_name, p.offence, p.pdf_source_url)
+      )) visible_parish_cases";
 
 const PC: &str = "id, parish, accused_name, offence, status, week_of, pdf_source_url, created_at, COALESCE(case_type, 'criminal') AS case_type";
 
@@ -3478,13 +3584,13 @@ pub async fn list_parish_cases(
 
     // ── Count ─────────────────────────────────────────────────────────────────
     let mut cq: QueryBuilder<sqlx::Postgres> =
-        QueryBuilder::new("SELECT COUNT(*) FROM parish_court_cases WHERE 1=1");
+        QueryBuilder::new(format!("SELECT COUNT(*) FROM {VISIBLE_PARISH_CASES} WHERE 1=1"));
     apply_filters!(cq);
     let total: i64 = cq.build_query_scalar().fetch_one(pool).await?;
 
     // ── Data ──────────────────────────────────────────────────────────────────
     let mut dq: QueryBuilder<sqlx::Postgres> =
-        QueryBuilder::new(format!("SELECT {PC} FROM parish_court_cases WHERE 1=1"));
+        QueryBuilder::new(format!("SELECT {PC} FROM {VISIBLE_PARISH_CASES} WHERE 1=1"));
     apply_filters!(dq);
     dq.push(" ORDER BY week_of DESC NULLS LAST, id DESC LIMIT ");
     dq.push_bind(limit);
@@ -3515,7 +3621,9 @@ pub async fn list_parish_cases_from_week(
     use sqlx::QueryBuilder;
 
     let mut cq: QueryBuilder<sqlx::Postgres> =
-        QueryBuilder::new("SELECT COUNT(*) FROM parish_court_cases WHERE week_of >= ");
+        QueryBuilder::new(format!(
+            "SELECT COUNT(*) FROM {VISIBLE_PARISH_CASES} WHERE week_of >= "
+        ));
     cq.push_bind(week_from);
     if let Some(p) = parish {
         cq.push(" AND parish = ");
@@ -3524,7 +3632,7 @@ pub async fn list_parish_cases_from_week(
     let total: i64 = cq.build_query_scalar().fetch_one(pool).await?;
 
     let mut dq: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(format!(
-        "SELECT {PC} FROM parish_court_cases WHERE week_of >= "
+        "SELECT {PC} FROM {VISIBLE_PARISH_CASES} WHERE week_of >= "
     ));
     dq.push_bind(week_from);
     if let Some(p) = parish {
@@ -3539,12 +3647,12 @@ pub async fn list_parish_cases_from_week(
 }
 
 pub async fn parish_summary(pool: &PgPool) -> sqlx::Result<Vec<ParishSummary>> {
-    sqlx::query_as::<_, ParishSummary>(
+    sqlx::query_as::<_, ParishSummary>(&format!(
         "SELECT parish AS name, COUNT(*) AS total_cases
-         FROM parish_court_cases
+         FROM {VISIBLE_PARISH_CASES}
          GROUP BY parish
-         ORDER BY parish",
-    )
+         ORDER BY parish"
+    ))
     .fetch_all(pool)
     .await
 }
@@ -3559,11 +3667,11 @@ pub async fn parish_offence_leaderboard(
 ) -> sqlx::Result<Vec<crate::db::models::OffenceLeaderboardRow>> {
     use sqlx::QueryBuilder;
 
-    let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(
+    let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(format!(
         "SELECT offence, COUNT(*) AS count
-         FROM parish_court_cases
-         WHERE offence IS NOT NULL",
-    );
+         FROM {VISIBLE_PARISH_CASES}
+         WHERE offence IS NOT NULL"
+    ));
     if let Some(p) = parish {
         qb.push(" AND parish = ");
         qb.push_bind(p);
@@ -3583,11 +3691,11 @@ pub async fn parish_offence_leaderboard(
 pub async fn parish_weekly_spikes(
     pool: &PgPool,
 ) -> sqlx::Result<Vec<crate::db::models::ParishSpikeRow>> {
-    sqlx::query_as::<_, crate::db::models::ParishSpikeRow>(
+    sqlx::query_as::<_, crate::db::models::ParishSpikeRow>(&format!(
         "WITH ranked AS (
              SELECT parish, week_of, COUNT(*) AS cnt,
                     ROW_NUMBER() OVER (PARTITION BY parish ORDER BY week_of DESC) AS rn
-             FROM parish_court_cases
+             FROM {VISIBLE_PARISH_CASES}
              WHERE week_of IS NOT NULL
              GROUP BY parish, week_of
          )
@@ -3599,8 +3707,8 @@ pub async fn parish_weekly_spikes(
          FROM ranked cur
          JOIN ranked prev ON prev.parish = cur.parish AND prev.rn = cur.rn + 1
          WHERE cur.rn = 1
-         ORDER BY parish",
-    )
+         ORDER BY parish"
+    ))
     .fetch_all(pool)
     .await
 }
@@ -3622,35 +3730,35 @@ pub async fn parish_backlog(
     Vec<crate::db::models::BacklogRow>,
     Vec<crate::db::models::ParishBacklogCount>,
 )> {
-    let top = sqlx::query_as::<_, crate::db::models::BacklogRow>(
+    let top = sqlx::query_as::<_, crate::db::models::BacklogRow>(&format!(
         "SELECT accused_name, parish, offence,
                 COUNT(DISTINCT week_of) AS appearance_count,
                 COUNT(*)                AS total_appearances,
                 MIN(week_of)            AS first_seen,
                 MAX(week_of)            AS last_seen
-         FROM parish_court_cases
+         FROM {VISIBLE_PARISH_CASES}
          WHERE accused_name IS NOT NULL AND offence IS NOT NULL
          GROUP BY accused_name, parish, offence
          HAVING COUNT(DISTINCT week_of) >= 2
          ORDER BY appearance_count DESC, first_seen ASC NULLS LAST
-         LIMIT $1",
-    )
+         LIMIT $1"
+    ))
     .bind(limit)
     .fetch_all(pool)
     .await?;
 
-    let by_parish = sqlx::query_as::<_, crate::db::models::ParishBacklogCount>(
+    let by_parish = sqlx::query_as::<_, crate::db::models::ParishBacklogCount>(&format!(
         "SELECT parish, COUNT(*) AS flagged_count
          FROM (
              SELECT parish, accused_name, offence
-             FROM parish_court_cases
+             FROM {VISIBLE_PARISH_CASES}
              WHERE accused_name IS NOT NULL AND offence IS NOT NULL
              GROUP BY parish, accused_name, offence
              HAVING COUNT(DISTINCT week_of) >= 2
          ) flagged
          GROUP BY parish
-         ORDER BY flagged_count DESC",
-    )
+         ORDER BY flagged_count DESC"
+    ))
     .fetch_all(pool)
     .await?;
 
@@ -3662,7 +3770,7 @@ pub async fn list_all_charges_for_accused(
     accused_name: &str,
 ) -> sqlx::Result<Vec<ParishCourtCase>> {
     sqlx::query_as::<_, ParishCourtCase>(&format!(
-        "SELECT {PC} FROM parish_court_cases
+        "SELECT {PC} FROM {VISIBLE_PARISH_CASES}
          WHERE accused_name = $1
          ORDER BY week_of DESC NULLS LAST, parish, id"
     ))
@@ -3673,7 +3781,7 @@ pub async fn list_all_charges_for_accused(
 
 pub async fn get_parish_case(pool: &PgPool, id: i32) -> sqlx::Result<Option<ParishCourtCase>> {
     sqlx::query_as::<_, ParishCourtCase>(&format!(
-        "SELECT {PC} FROM parish_court_cases WHERE id = $1"
+        "SELECT {PC} FROM {VISIBLE_PARISH_CASES} WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(pool)
@@ -3688,7 +3796,7 @@ pub async fn list_related_parish_charges(
     week_of: NaiveDate,
 ) -> sqlx::Result<Vec<ParishCourtCase>> {
     sqlx::query_as::<_, ParishCourtCase>(&format!(
-        "SELECT {PC} FROM parish_court_cases
+        "SELECT {PC} FROM {VISIBLE_PARISH_CASES}
          WHERE accused_name = $1 AND parish = $2 AND week_of = $3 AND id != $4
          ORDER BY id"
     ))
@@ -3700,6 +3808,8 @@ pub async fn list_related_parish_charges(
     .await
 }
 
+/// Insert a scraped listing.  A listing an admin has hidden is never stored
+/// again, whichever week's PDF it turns up in.
 pub async fn upsert_parish_case(
     pool: &PgPool,
     parish: &str,
@@ -3713,7 +3823,11 @@ pub async fn upsert_parish_case(
     sqlx::query(
         "INSERT INTO parish_court_cases
              (parish, accused_name, offence, status, week_of, pdf_source_url, case_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         SELECT $1::text, $2::text, $3::text, $4::text, $5::date, $6::text, $7::text
+         WHERE NOT EXISTS (
+             SELECT 1 FROM parish_case_suppressions
+             WHERE listing_key = parish_listing_key($1, $2, $3, $6)
+         )
          ON CONFLICT (
              parish,
              COALESCE(accused_name,   ''),
@@ -3766,11 +3880,99 @@ pub async fn undated_parish_case_pdf_urls(pool: &PgPool) -> sqlx::Result<Vec<Str
     .await
 }
 
+// ── Hidden Parish Court listings (admin) ───────────────────────────────────
+
+/// Admin search over every stored listing, hidden ones included.
+pub async fn admin_search_parish_listings(
+    pool: &PgPool,
+    q: Option<&str>,
+    hidden_only: bool,
+    page: i64,
+    limit: i64,
+) -> sqlx::Result<(Vec<crate::db::models::AdminParishListing>, i64)> {
+    let pattern = q
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{}%", s.to_lowercase()));
+    const FROM: &str = "FROM parish_court_cases p
+         LEFT JOIN parish_case_suppressions s
+                ON s.listing_key =
+                   parish_listing_key(p.parish, p.accused_name, p.offence, p.pdf_source_url)
+         WHERE ($1::TEXT IS NULL
+                OR LOWER(p.accused_name) LIKE $1
+                OR LOWER(p.offence) LIKE $1
+                OR LOWER(p.parish) LIKE $1)
+           AND (NOT $2 OR s.id IS NOT NULL)";
+
+    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) {FROM}"))
+        .bind(&pattern)
+        .bind(hidden_only)
+        .fetch_one(pool)
+        .await?;
+    let rows = sqlx::query_as(&format!(
+        "SELECT p.id, p.parish, p.accused_name, p.offence, p.status, p.week_of,
+                s.created_at AS hidden_at, s.reason AS hidden_reason
+         {FROM}
+         ORDER BY p.week_of DESC NULLS LAST, p.id DESC
+         LIMIT $3 OFFSET $4"
+    ))
+    .bind(&pattern)
+    .bind(hidden_only)
+    .bind(limit)
+    .bind((page - 1).max(0) * limit)
+    .fetch_all(pool)
+    .await?;
+    Ok((rows, total))
+}
+
+/// Hide the listing that row `id` belongs to.  The rows are kept.
+/// Returns `false` when there is no such row; hiding twice is a no-op.
+pub async fn hide_parish_listing(
+    pool: &PgPool,
+    id: i32,
+    reason: Option<&str>,
+    admin_id: i32,
+) -> sqlx::Result<bool> {
+    let found: Option<i32> = sqlx::query_scalar(
+        "WITH target AS (
+             SELECT id, parish_listing_key(parish, accused_name, offence, pdf_source_url) AS key
+             FROM parish_court_cases WHERE id = $1
+         ), hidden AS (
+             INSERT INTO parish_case_suppressions (listing_key, parish_case_id, reason, created_by)
+             SELECT key, id, $2, $3 FROM target
+             ON CONFLICT (listing_key) DO NOTHING
+         )
+         SELECT id FROM target",
+    )
+    .bind(id)
+    .bind(reason)
+    .bind(admin_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// Undo `hide_parish_listing`.  Returns `false` when it was not hidden.
+pub async fn unhide_parish_listing(pool: &PgPool, id: i32) -> sqlx::Result<bool> {
+    let res = sqlx::query(
+        "DELETE FROM parish_case_suppressions
+         WHERE listing_key = (
+             SELECT parish_listing_key(parish, accused_name, offence, pdf_source_url)
+             FROM parish_court_cases WHERE id = $1
+         )",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
 // ── Case lookup ────────────────────────────────────────────────────────────────
 
 pub async fn case_lookup(
     pool: &PgPool,
     case_number: &str,
+    show_parish: bool,
 ) -> sqlx::Result<(Vec<CaseLookupJudgmentRow>, Vec<CaseLookupSittingRow>)> {
     let pattern = format!("%{}%", case_number.to_uppercase());
 
@@ -3785,13 +3987,15 @@ pub async fn case_lookup(
     .fetch_all(pool)
     .await?;
 
-    let sittings = sqlx::query_as::<_, CaseLookupSittingRow>(
+    let shown = parish_sittings_clause(show_parish, "court_division");
+    let sittings = sqlx::query_as::<_, CaseLookupSittingRow>(&format!(
         "SELECT id, case_number, title, event_date, court_division
          FROM court_sittings
          WHERE UPPER(case_number) LIKE $1
+           AND {shown}
          ORDER BY event_date DESC NULLS LAST
-         LIMIT 5",
-    )
+         LIMIT 5"
+    ))
     .bind(&pattern)
     .fetch_all(pool)
     .await?;
@@ -3812,52 +4016,17 @@ pub async fn get_preview_judgments(pool: &PgPool) -> sqlx::Result<Vec<Judgment>>
     .await
 }
 
+/// Public landing-page preview.  No login is involved, so Parish Court rows are
+/// never included, whatever PARISH_COURT_ENABLED says.
 pub async fn get_preview_sittings(pool: &PgPool) -> sqlx::Result<Vec<CourtSitting>> {
-    // Prefer upcoming court sittings; fill any remaining slots from parish court cases.
-    let cs: Vec<CourtSitting> = sqlx::query_as(
-        &format!(
-            "SELECT {S} FROM court_sittings \
-             WHERE event_date >= (NOW() AT TIME ZONE 'America/Jamaica')::date ORDER BY event_date ASC, id ASC LIMIT 3"
-        ),
-    )
+    let shown = parish_sittings_clause(false, "court_division");
+    sqlx::query_as(&format!(
+        "SELECT {S} FROM court_sittings \
+         WHERE event_date >= (NOW() AT TIME ZONE 'America/Jamaica')::date AND {shown} \
+         ORDER BY event_date ASC, id ASC LIMIT 3"
+    ))
     .fetch_all(pool)
-    .await?;
-
-    if cs.len() >= 3 {
-        return Ok(cs);
-    }
-
-    let remaining = (3 - cs.len() as i64).max(0);
-    let parish_rows = sqlx::query(
-        "SELECT id, parish, status, week_of, pdf_source_url, accused_name, created_at \
-         FROM parish_court_cases \
-         WHERE week_of >= date_trunc('week', (NOW() AT TIME ZONE 'America/Jamaica')::date) \
-         ORDER BY week_of ASC, id ASC LIMIT $1",
-    )
-    .bind(remaining)
-    .fetch_all(pool)
-    .await?;
-
-    let mut result = cs;
-    for row in parish_rows {
-        use sqlx::Row;
-        let created_at: Option<NaiveDateTime> = row.try_get("created_at").ok();
-        result.push(CourtSitting {
-            id:             row.get("id"),
-            case_number:    None,
-            title:          Some(format!("{} Parish Court", row.get::<String, _>("parish"))),
-            judge_name:     None,
-            court_division: Some("Parish Court".to_string()),
-            event_type:     row.get("status"),
-            event_date:     row.get("week_of"),
-            event_time:     None,
-            lawyers:        row.get("accused_name"),
-            pdf_source_url: row.get("pdf_source_url"),
-            created_at:     created_at.unwrap_or_else(|| chrono::Utc::now().naive_utc()),
-            snippet:        None,
-        });
-    }
-    Ok(result)
+    .await
 }
 
 // ── Promos ────────────────────────────────────────────────────────────────────
@@ -4303,9 +4472,20 @@ pub struct SourceHealth {
     pub consecutive_zero_runs: i64,
 }
 
-pub async fn scraper_health(pool: &PgPool) -> Vec<SourceHealth> {
+/// Sources the scraper is currently meant to collect.  The Parish Court ones
+/// drop out while listings are off: they are switched off on purpose, so their
+/// silence must not read as a breakage.
+pub fn active_scraper_sources(
+    parish_enabled: bool,
+) -> impl Iterator<Item = &'static (&'static str, &'static str, i64)> {
+    SCRAPER_SOURCES
+        .iter()
+        .filter(move |(source, _, _)| parish_enabled || !source.starts_with("parish_"))
+}
+
+pub async fn scraper_health(pool: &PgPool, parish_enabled: bool) -> Vec<SourceHealth> {
     let mut out = Vec::with_capacity(SCRAPER_SOURCES.len());
-    for (source, fragment, stale_days) in SCRAPER_SOURCES {
+    for (source, fragment, stale_days) in active_scraper_sources(parish_enabled) {
         let total_rows: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {fragment}"))
             .fetch_one(pool)
             .await

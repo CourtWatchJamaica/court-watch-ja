@@ -73,7 +73,7 @@ pub async fn get_judge(
 
     let (judgments, sittings, co_judges) = tokio::try_join!(
         queries::get_judgments_by_judge(&state.db, &judge.name),
-        queries::get_sittings_by_judge(&state.db, &judge.name),
+        queries::get_sittings_by_judge(&state.db, &judge.name, state.config.parish_court_enabled),
         queries::get_co_judges(&state.db, judge.id),
     )?;
     Ok(Json(JudgeDetailResponse {

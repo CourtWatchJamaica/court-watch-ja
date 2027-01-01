@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { CourtSitting, Judgment } from "@/lib/types";
 import s from "./glass.module.css";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 interface PublicPreview {
   judgments: Judgment[];
@@ -330,7 +331,11 @@ export default function GlassLanding() {
             <Feature
               icon={Users}
               title="Legal research & analytics"
-              description="Browse Jamaica's judicial records, explore judges' sitting histories, and search Parish Court criminal case data by parish."
+              description={
+                PARISH_COURT_ENABLED
+                  ? "Browse Jamaica's judicial records, explore judges' sitting histories, and search Parish Court criminal case data by parish."
+                  : "Browse Jamaica's judicial records and explore judges' sitting histories."
+              }
             />
           </section>
 

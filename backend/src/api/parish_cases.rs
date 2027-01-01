@@ -1,15 +1,20 @@
 use axum::{
     body::Body,
     extract::{Path, Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::Response,
-    Json,
+    Extension, Json,
 };
 use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::{db::queries, utils::offence_category, AppState};
+use crate::{
+    api::{admin::get_client_ip, errors::AppError},
+    db::queries,
+    utils::offence_category,
+    AppState,
+};
 
 #[derive(Deserialize)]
 pub struct CasesQuery {
@@ -295,4 +300,94 @@ pub async fn parish_analytics(
             "by_parish": backlog_by_parish,
         }
     }))
+}
+
+// ── Hiding one listing (admin only) ────────────────────────────────────────
+
+#[derive(Deserialize)]
+pub struct AdminListingsQuery {
+    pub q: Option<String>,
+    #[serde(default)]
+    pub hidden_only: bool,
+    pub page: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+pub async fn admin_search_listings(
+    State(state): State<AppState>,
+    Query(params): Query<AdminListingsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let (listings, total) = queries::admin_search_parish_listings(
+        &state.db,
+        params.q.as_deref(),
+        params.hidden_only,
+        params.page.unwrap_or(1).max(1),
+        params.limit.unwrap_or(50).clamp(1, 200),
+    )
+    .await?;
+    Ok(Json(json!({
+        "listings": listings,
+        "total": total,
+        "parish_court_enabled": state.config.parish_court_enabled,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct HideListingBody {
+    pub reason: Option<String>,
+}
+
+pub async fn admin_hide_listing(
+    State(state): State<AppState>,
+    Extension(admin_id): Extension<i32>,
+    headers: HeaderMap,
+    Path(id): Path<i32>,
+    Json(body): Json<HideListingBody>,
+) -> Result<Json<Value>, AppError> {
+    let reason = body
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    if !queries::hide_parish_listing(&state.db, id, reason, admin_id).await? {
+        return Err(AppError::NotFound);
+    }
+    log_listing_action(&state, admin_id, "PARISH_LISTING_HIDE", id, &headers).await;
+    Ok(Json(json!({ "hidden": true })))
+}
+
+pub async fn admin_unhide_listing(
+    State(state): State<AppState>,
+    Extension(admin_id): Extension<i32>,
+    headers: HeaderMap,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, AppError> {
+    if !queries::unhide_parish_listing(&state.db, id).await? {
+        return Err(AppError::NotFound);
+    }
+    log_listing_action(&state, admin_id, "PARISH_LISTING_UNHIDE", id, &headers).await;
+    Ok(Json(json!({ "hidden": false })))
+}
+
+/// The audit entry records which row, not whose name is on it.
+async fn log_listing_action(
+    state: &AppState,
+    admin_id: i32,
+    action: &str,
+    id: i32,
+    headers: &HeaderMap,
+) {
+    if let Err(e) = queries::log_admin_action(
+        &state.db,
+        admin_id,
+        action,
+        Some("parish_listing"),
+        Some(id),
+        None,
+        get_client_ip(headers).as_deref(),
+    )
+    .await
+    {
+        tracing::warn!("[Admin] failed to log {action}: {e}");
+    }
 }

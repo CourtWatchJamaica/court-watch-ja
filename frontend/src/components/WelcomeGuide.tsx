@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Search, Calendar, Bookmark, Users, ArrowRight, X } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 const STEPS = [
   {
@@ -30,8 +31,10 @@ const STEPS = [
     icon: Users,
     iconBg: "bg-purple-500/15",
     iconColor: "text-purple-400",
-    title: "Explore Judges & Parish Analytics",
-    body: "Discover judges' full case histories through the 3D constellation view, and explore Parish Court data across all 14 parishes island-wide.",
+    title: PARISH_COURT_ENABLED ? "Explore Judges & Parish Analytics" : "Explore Judges",
+    body: PARISH_COURT_ENABLED
+      ? "Discover judges' full case histories through the 3D constellation view, and explore Parish Court data across all 14 parishes island-wide."
+      : "Discover judges' full case histories through the 3D constellation view.",
   },
 ];
 

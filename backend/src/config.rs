@@ -20,6 +20,17 @@ pub struct Config {
     /// X-Proxy-Secret, its X-Client-IP is used for rate limiting (otherwise every
     /// user would share the Next.js server's IP). Header is ignored when unset.
     pub proxy_secret: Option<String>,
+    /// Show Parish Court case listings (names and charges of accused people)
+    /// and collect new ones. Off unless PARISH_COURT_ENABLED is set to 1/true.
+    pub parish_court_enabled: bool,
+}
+
+/// True only for an explicit "on" value; unset, empty or unrecognised is off.
+fn env_flag(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes")
+    )
 }
 
 /// The old hardcoded fallback — explicitly rejected so a deployment that
@@ -80,6 +91,12 @@ impl Config {
             .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
             .unwrap_or(false);
 
+        let parish_court_enabled = env_flag(env::var("PARISH_COURT_ENABLED").ok().as_deref());
+        tracing::info!(
+            "[Config] Parish Court case listings are {}",
+            if parish_court_enabled { "ON" } else { "OFF" }
+        );
+
         let judgment_cutoff_date =
             env::var("JUDGMENT_CUTOFF_DATE").unwrap_or_else(|_| "2026-01-01".to_string());
         let cutoff = NaiveDate::parse_from_str(&judgment_cutoff_date, "%Y-%m-%d")
@@ -102,6 +119,22 @@ impl Config {
             oauth_exchange_secret,
             trust_proxy,
             proxy_secret,
+            parish_court_enabled,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::env_flag;
+
+    #[test]
+    fn flag_is_off_unless_explicitly_on() {
+        for off in [None, Some(""), Some("0"), Some("false"), Some("off"), Some("tru")] {
+            assert!(!env_flag(off), "{off:?} must be off");
+        }
+        for on in ["1", "true", "TRUE", "True", "yes", " true "] {
+            assert!(env_flag(Some(on)), "{on:?} must be on");
+        }
     }
 }

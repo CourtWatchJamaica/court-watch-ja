@@ -25,7 +25,8 @@ pub async fn get_docket_list(
     State(state): State<AppState>,
     Extension(user_id): Extension<i32>,
 ) -> Result<Json<Vec<DocketListItem>>, AppError> {
-    let items = queries::get_docket_list(&state.db, user_id).await?;
+    let items =
+        queries::get_docket_list(&state.db, user_id, state.config.parish_court_enabled).await?;
     Ok(Json(items))
 }
 
@@ -43,7 +44,8 @@ pub async fn get_docket_detail(
     let judgment =
         queries::get_judgment_by_case_number(&state.db, &case_number).await?;
     let sittings =
-        queries::get_sittings_for_case(&state.db, &case_number).await?;
+        queries::get_sittings_for_case(&state.db, &case_number, state.config.parish_court_enabled)
+            .await?;
     let (notify_immediately, notify_day_before, notify_morning_of) =
         queries::get_case_notify_settings(&state.db, user_case_id).await?;
 

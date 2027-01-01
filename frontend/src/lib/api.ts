@@ -3,6 +3,7 @@ import {
   ActivityLogRow,
   AdminDashboardStats,
   AdminEmailStats,
+  AdminParishListing,
   AdminLog,
   AdminUser,
   AdminUserDetail,
@@ -572,6 +573,37 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ ids }),
     });
+  },
+
+  // ── Admin: hide one Parish Court listing ─────────────────────────────────
+
+  async adminListParishListings(opts: {
+    q?: string;
+    hidden_only?: boolean;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    listings: AdminParishListing[];
+    total: number;
+    parish_court_enabled: boolean;
+  }> {
+    const params = new URLSearchParams();
+    if (opts.q) params.set("q", opts.q);
+    if (opts.hidden_only) params.set("hidden_only", "true");
+    if (opts.page) params.set("page", String(opts.page));
+    if (opts.limit) params.set("limit", String(opts.limit));
+    return request(`/admin/parish-listings?${params}`);
+  },
+
+  async adminHideParishListing(id: number, reason?: string): Promise<{ hidden: boolean }> {
+    return request(`/admin/parish-listings/${id}/hide`, {
+      method: "POST",
+      body: JSON.stringify({ reason: reason || null }),
+    });
+  },
+
+  async adminUnhideParishListing(id: number): Promise<{ hidden: boolean }> {
+    return request(`/admin/parish-listings/${id}/unhide`, { method: "POST" });
   },
 
   // ── Admin: Health / observability ────────────────────────────────────────

@@ -46,7 +46,8 @@ pub async fn get_notifications(
     State(state): State<AppState>,
     Extension(user_id): Extension<i32>,
 ) -> Result<Json<NotificationsResponse>, AppError> {
-    let notifications = queries::get_notifications(&state.db, user_id).await?;
+    let notifications =
+        queries::get_notifications(&state.db, user_id, state.config.parish_court_enabled).await?;
     Ok(Json(NotificationsResponse { notifications }))
 }
 
@@ -54,7 +55,12 @@ pub async fn get_unread_count(
     State(state): State<AppState>,
     Extension(user_id): Extension<i32>,
 ) -> Result<Json<Value>, AppError> {
-    let count = queries::get_unread_notification_count(&state.db, user_id).await?;
+    let count = queries::get_unread_notification_count(
+        &state.db,
+        user_id,
+        state.config.parish_court_enabled,
+    )
+    .await?;
     Ok(Json(json!({ "count": count })))
 }
 

@@ -7,6 +7,7 @@ import AuthGuard from "@/components/AuthGuard";
 import SittingCard from "@/components/SittingCard";
 import { apiClient } from "@/lib/api";
 import type { CourtSitting, ParishCourtCase } from "@/lib/types";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 import { useTracking } from "@/lib/tracking-context";
 import { ArrowLeft, Calendar, Scale, Building2, Gavel, Search, X } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,7 +16,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 type CourtGroup = "Supreme Court" | "Court of Appeal" | "Parish Court";
 
-const COURT_ORDER: CourtGroup[] = ["Supreme Court", "Court of Appeal", "Parish Court"];
+const COURT_ORDER: CourtGroup[] = [
+  "Supreme Court",
+  "Court of Appeal",
+  ...(PARISH_COURT_ENABLED ? (["Parish Court"] as const) : []),
+];
 
 const COURT_CONFIG: Record<
   CourtGroup,
@@ -137,7 +142,9 @@ function TodaySittingsPage() {
       try {
         const [sittingsRes, parishRes] = await Promise.allSettled([
           apiClient.getCourtSittings({ date_from: today, date_to: today, limit: 500 }),
-          apiClient.getParishCases({ date_from: weekMonday, limit: 200 }),
+          PARISH_COURT_ENABLED
+            ? apiClient.getParishCases({ date_from: weekMonday, limit: 200 })
+            : { cases: [] },
         ]);
 
         if (sittingsRes.status === "fulfilled") {

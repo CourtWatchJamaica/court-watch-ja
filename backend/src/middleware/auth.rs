@@ -47,6 +47,19 @@ pub async fn require_auth(
     Ok(next.run(req).await)
 }
 
+/// 404s the Parish Court routes while PARISH_COURT_ENABLED is off, before any
+/// login check, so they look the same as a route that does not exist.
+pub async fn require_parish_court_enabled(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    if !state.config.parish_court_enabled {
+        return Err(AppError::NotFound);
+    }
+    Ok(next.run(req).await)
+}
+
 pub async fn require_admin(req: Request, next: Next) -> Result<Response, AppError> {
     let claims = req
         .extensions()

@@ -136,6 +136,11 @@ async fn main() -> anyhow::Result<()> {
     // One-off CLI mode: run only the Parish Court case-list scraper and exit.
     // No other scrapers and no notification pass run in this mode.
     if std::env::args().any(|a| a == "--scrape-parish-cases") {
+        if !config.parish_court_enabled {
+            anyhow::bail!(
+                "PARISH_COURT_ENABLED is off — refusing to collect Parish Court listings"
+            );
+        }
         let client = scraper::http_client()?;
         let mut state =
             scraper::ScraperState::load_from_db(&pool, &config.scraper_state_path).await;

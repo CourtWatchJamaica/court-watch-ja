@@ -49,7 +49,12 @@ pub async fn case_lookup(
     State(state): State<AppState>,
     Query(params): Query<LookupParams>,
 ) -> Result<Json<CaseLookupResponse>, AppError> {
-    let (j_rows, s_rows) = queries::case_lookup(&state.db, &params.case_number).await?;
+    let (j_rows, s_rows) = queries::case_lookup(
+        &state.db,
+        &params.case_number,
+        state.config.parish_court_enabled,
+    )
+    .await?;
 
     let today = chrono::Local::now().date_naive();
     let has_upcoming = s_rows.iter().any(|s| s.event_date.map(|d| d >= today).unwrap_or(false));

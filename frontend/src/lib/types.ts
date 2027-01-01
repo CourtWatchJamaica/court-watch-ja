@@ -251,6 +251,18 @@ export interface ParishCourtCase {
   category: "Violent" | "Property" | "Drugs" | "Other";
 }
 
+/** Admin view of a listing, including whether it is hidden from users. */
+export interface AdminParishListing {
+  id: number;
+  parish: string;
+  accused_name: string | null;
+  offence: string | null;
+  status: string | null;
+  week_of: string | null;
+  hidden_at: string | null;
+  hidden_reason: string | null;
+}
+
 export interface ParishSummary {
   name: string;
   total_cases: number;

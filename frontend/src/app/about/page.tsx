@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { Scale, ArrowLeft } from "lucide-react";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 export const metadata = {
   title: "About CourtWatch JA — Free Jamaican Court Case Tracker",
-  description:
-    "CourtWatch JA makes Jamaican court information — Supreme Court judgments, Court of Appeal decisions, and Parish Court records — freely accessible to lawyers, journalists, students, and the public.",
+  description: `CourtWatch JA makes Jamaican court information — ${
+    PARISH_COURT_ENABLED
+      ? "Supreme Court judgments, Court of Appeal decisions, and Parish Court records"
+      : "Supreme Court judgments and Court of Appeal decisions"
+  } — freely accessible to lawyers, journalists, students, and the public.`,
   alternates: { canonical: "https://courtwatchjamaica.com/about" },
 };
 
@@ -47,7 +51,9 @@ export default function AboutPage() {
           </h2>
           <p className="text-white/70 leading-relaxed text-base">
             CourtWatch JA makes Jamaican court information  Supreme Court
-            judgments, Court of Appeal decisions, and Parish Court records
+            judgments{PARISH_COURT_ENABLED
+              ? ", Court of Appeal decisions, and Parish Court records"
+              : " and Court of Appeal decisions"}{" "}
             accessible to everyone: lawyers, journalists, students, and the
             general public. Court data in Jamaica has historically been
             difficult to access and harder to search. We believe transparency
@@ -77,11 +83,13 @@ export default function AboutPage() {
               Jamaica&apos;s judges and their case relationships across the
               legal system.
             </li>
-            <li>
-              Aggregate Parish Court criminal case data so communities can stay
-              informed about local legal proceedings across Jamaica&apos;s
-              fourteen parishes.
-            </li>
+            {PARISH_COURT_ENABLED && (
+              <li>
+                Aggregate Parish Court criminal case data so communities can stay
+                informed about local legal proceedings across Jamaica&apos;s
+                fourteen parishes.
+              </li>
+            )}
           </ul>
         </section>
 

@@ -188,6 +188,20 @@ pub struct ParishCourtCase {
     pub category: String,
 }
 
+/// A stored listing as the admin "hide a listing" screen sees it.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct AdminParishListing {
+    pub id: i32,
+    pub parish: String,
+    pub accused_name: Option<String>,
+    pub offence: Option<String>,
+    pub status: Option<String>,
+    pub week_of: Option<NaiveDate>,
+    /// Set when the listing is hidden.
+    pub hidden_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub hidden_reason: Option<String>,
+}
+
 impl ParishCourtCase {
     pub fn with_category(mut self) -> Self {
         self.category = crate::utils::offence_category::categorise(self.offence.as_deref())

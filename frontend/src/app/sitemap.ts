@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 const APP_URL = "https://courtwatchjamaica.com";
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api";
@@ -40,7 +41,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${APP_URL}/auth/signup`, lastModified: now, changeFrequency: "monthly", priority: 0.7 },
     { url: `${APP_URL}/court/supreme-court`, lastModified: now, changeFrequency: "daily", priority: 0.9 },
     { url: `${APP_URL}/court/court-of-appeal`, lastModified: now, changeFrequency: "daily", priority: 0.9 },
-    { url: `${APP_URL}/court/parish-court`, lastModified: now, changeFrequency: "daily", priority: 0.8 },
+    ...(PARISH_COURT_ENABLED
+      ? [{ url: `${APP_URL}/court/parish-court`, lastModified: now, changeFrequency: "daily" as const, priority: 0.8 }]
+      : []),
     { url: `${APP_URL}/judges`, lastModified: now, changeFrequency: "weekly", priority: 0.7 },
   ];
 

@@ -241,7 +241,6 @@ pub async fn send_welcome_email(
 <li>Search Supreme Court &amp; Court of Appeal judgments</li>
 <li>Browse upcoming court lists across all divisions</li>
 <li>Track cases and get notified when they're listed</li>
-<li>View Parish Court lists and analytics</li>
 </ul>"#
         ),
     ]

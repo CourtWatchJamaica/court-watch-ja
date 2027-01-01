@@ -13,7 +13,7 @@ use sqlx::PgPool;
 
 use crate::{api::errors::AppError, db::queries, notifications::email as notif_email, scraper::ScraperState, AppState};
 
-fn get_client_ip(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn get_client_ip(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
@@ -1148,7 +1148,7 @@ fn extract_seq_name(default_val: &str) -> Option<String> {
 pub async fn scraper_health(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, AppError> {
-    let sources = queries::scraper_health(&state.db).await;
+    let sources = queries::scraper_health(&state.db, state.config.parish_court_enabled).await;
     Ok(Json(json!({ "sources": sources })))
 }
 

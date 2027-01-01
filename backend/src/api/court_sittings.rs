@@ -53,15 +53,26 @@ pub async fn list_sittings(
     let date_to = parse_date_opt(params.date_to.as_deref())?;
 
     let (sittings, total) = queries::list_court_sittings(
-        &state.db, q, date_from, date_to, court, judge, case_number, page, limit,
-    ).await?;
+        &state.db,
+        state.config.parish_court_enabled,
+        q,
+        date_from,
+        date_to,
+        court,
+        judge,
+        case_number,
+        page,
+        limit,
+    )
+    .await?;
     Ok(Json(SittingsResponse { sittings, total }))
 }
 
 pub async fn today_sittings(
     State(state): State<AppState>,
 ) -> Result<Json<SittingsResponse>, AppError> {
-    let sittings = queries::get_today_sittings(&state.db).await?;
+    let sittings =
+        queries::get_today_sittings(&state.db, state.config.parish_court_enabled).await?;
     let total = sittings.len() as i64;
     Ok(Json(SittingsResponse { sittings, total }))
 }
@@ -70,8 +81,9 @@ pub async fn get_sitting(
     State(state): State<AppState>,
     Path(id): Path<i32>,
 ) -> Result<Json<SittingResponse>, AppError> {
-    let sitting = queries::get_court_sitting_by_id(&state.db, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let sitting =
+        queries::get_court_sitting_by_id(&state.db, id, state.config.parish_court_enabled)
+            .await?
+            .ok_or(AppError::NotFound)?;
     Ok(Json(SittingResponse { sitting }))
 }

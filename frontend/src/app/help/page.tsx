@@ -9,6 +9,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Search, Bell, Bookmark, Gavel, Mail } from "lucide-react";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 const SECTIONS = [
   {
@@ -26,7 +27,7 @@ const SECTIONS = [
       },
       {
         q: "Can I filter by court and date?",
-        a: "Yes. On the Cases page, use the court tabs (Supreme Court, Court of Appeal, Parish Court) and the date-range picker to narrow results. Your filter selections are preserved in the URL so you can bookmark or share a filtered view.",
+        a: `Yes. On the Cases page, use the court tabs (Supreme Court, Court of Appeal${PARISH_COURT_ENABLED ? ", Parish Court" : ""}) and the date-range picker to narrow results. Your filter selections are preserved in the URL so you can bookmark or share a filtered view.`,
       },
       {
         q: "What does the highlighted snippet under a result mean?",

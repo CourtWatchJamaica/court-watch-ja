@@ -122,9 +122,11 @@ pub async fn run(
                 continue;
             }
 
-            let preview: String = raw_text.chars().take(1000).collect();
+            // Length only: the text itself is names and charges, which do not
+            // belong in the server logs.
             info!(
-                "[Parish Cases] === OCR PREVIEW [{filename}] ===\n{preview}\n=== END ==="
+                "[Parish Cases] Extracted {} characters from {filename}",
+                raw_text.chars().count()
             );
 
             let text = normalize_ocr_text(&raw_text);

@@ -303,7 +303,8 @@ pub async fn sitting_pdf(
     State(state): State<AppState>,
     Path(id): Path<i32>,
 ) -> Result<Response<Body>, StatusCode> {
-    let sitting = queries::get_court_sitting_by_id(&state.db, id)
+    // No login on this route, so never serve Parish Court rows.
+    let sitting = queries::get_court_sitting_by_id(&state.db, id, false)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;

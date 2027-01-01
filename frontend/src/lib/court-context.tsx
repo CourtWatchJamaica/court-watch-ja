@@ -8,13 +8,14 @@ import {
   useCallback,
   type ReactNode,
 } from "react";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 export type Court = "Supreme Court" | "Court of Appeal" | "Parish Court";
 
 export const COURTS: Court[] = [
   "Supreme Court",
   "Court of Appeal",
-  "Parish Court",
+  ...(PARISH_COURT_ENABLED ? (["Parish Court"] as const) : []),
 ];
 
 export const COURT_TO_SLUG: Record<Court, string> = {

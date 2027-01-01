@@ -10,6 +10,7 @@ import SittingCard from "@/components/SittingCard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiClient } from "@/lib/api";
 import { Judgment, CourtSitting, ParishCourtCase } from "@/lib/types";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 import { useTracking } from "@/lib/tracking-context";
 import { SLUG_TO_COURT, COURT_TO_SLUG, type Court } from "@/lib/court-context";
 import {
@@ -29,7 +30,11 @@ const LIMIT = 20;
 
 type Tab = "judgments" | "sittings";
 
-const COURTS = ["Supreme Court", "Court of Appeal", "Parish Court"] as const;
+const COURTS = [
+  "Supreme Court",
+  "Court of Appeal",
+  ...(PARISH_COURT_ENABLED ? (["Parish Court"] as const) : []),
+] as const;
 
 const TAG_OPTIONS = [
   { value: "tax_law",       label: "Tax Law" },
@@ -428,7 +433,7 @@ function EmptyState({
       ? "Case not found in Supreme Court or Court of Appeal records"
       : "No results found";
     const sub = caseNumberSearch && tab === "sittings"
-      ? "This case number does not appear in our Supreme Court or Court of Appeal listings. Parish Court cases are tracked separately."
+      ? `This case number does not appear in our Supreme Court or Court of Appeal listings.${PARISH_COURT_ENABLED ? " Parish Court cases are tracked separately." : ""}`
       : "Try different keywords or adjust your filters.";
     return (
       <div className="col-span-full relative overflow-hidden flex flex-col items-center justify-center rounded-3xl solid-panel py-20 text-center px-8">
@@ -585,7 +590,8 @@ export default function CasesPage() {
         // Never fall back to parish data when the user is searching by case number —
         // our parish court scraper doesn't capture case numbers, so a parish match
         // would be misleading and the user should see a clear "not found" message.
-        const includeParish = (!f.court || isParishOnly) && !f.caseNumber;
+        const includeParish =
+          PARISH_COURT_ENABLED && (!f.court || isParishOnly) && !f.caseNumber;
 
         let merged: CourtSitting[] = [];
         let total = 0;
@@ -643,7 +649,10 @@ export default function CasesPage() {
     const initialQ = params.get("q") || "";
     const initialTab = (params.get("tab") as Tab) || "judgments";
     const courtSlug = params.get("court");
-    const initialCourt = courtSlug ? (SLUG_TO_COURT[courtSlug] as string) || courtSlug : "";
+    const linkedCourt = courtSlug ? (SLUG_TO_COURT[courtSlug] as string) || courtSlug : "";
+    // An old link may still ask for Parish Court; fall back to all courts.
+    const initialCourt =
+      linkedCourt === "Parish Court" && !PARISH_COURT_ENABLED ? "" : linkedCourt;
 
     const initialFilters = { ...DEFAULT_FILTERS, court: initialCourt };
     setQuery(initialQ);
@@ -759,15 +768,17 @@ export default function CasesPage() {
             <TabToggle active={activeTab} onChange={handleTabChange} />
 
             {/* Quick access */}
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => router.push("/parish-court")}
-                className="flex items-center gap-2 rounded-full border border-[rgba(205,127,50,0.25)] bg-[rgba(205,127,50,0.07)] px-4 py-2 text-[12px] font-semibold text-[#cd9060] hover:bg-[rgba(205,127,50,0.12)] hover:border-[rgba(205,127,50,0.4)] transition-all"
-              >
-                <MapPin className="h-3.5 w-3.5" />
-                Parish Court
-              </button>
-            </div>
+            {PARISH_COURT_ENABLED && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => router.push("/parish-court")}
+                  className="flex items-center gap-2 rounded-full border border-[rgba(205,127,50,0.25)] bg-[rgba(205,127,50,0.07)] px-4 py-2 text-[12px] font-semibold text-[#cd9060] hover:bg-[rgba(205,127,50,0.12)] hover:border-[rgba(205,127,50,0.4)] transition-all"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  Parish Court
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Search */}

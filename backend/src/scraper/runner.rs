@@ -260,13 +260,17 @@ pub async fn run_catchup_check(pool: &PgPool, config: &Config) -> anyhow::Result
         .unwrap_or(true);
 
     // ── Parish Court judgments ───────────────────────────────────────────────
+    // While PARISH_COURT_ENABLED is off nothing from the Parish Courts is
+    // collected, so none of their data can count as stale or missing.
+    let parish_enabled = config.parish_court_enabled;
     let parish_judgment_date = queries::most_recent_judgment_date_by_court(pool, "Parish Court")
         .await
         .ok()
         .flatten();
-    let parish_judgments_stale = parish_judgment_date
-        .map(|d| today - d > stale_threshold)
-        .unwrap_or(true);
+    let parish_judgments_stale = parish_enabled
+        && parish_judgment_date
+            .map(|d| today - d > stale_threshold)
+            .unwrap_or(true);
 
     // ── Supreme Court sittings ───────────────────────────────────────────────
     let sc_sitting_date = queries::most_recent_sitting_date(pool).await.ok().flatten();
@@ -324,9 +328,10 @@ pub async fn run_catchup_check(pool: &PgPool, config: &Config) -> anyhow::Result
         .await
         .ok()
         .flatten();
-    let parish_sittings_stale = parish_sitting_date
-        .map(|d| today - d > stale_threshold)
-        .unwrap_or(true);
+    let parish_sittings_stale = parish_enabled
+        && parish_sitting_date
+            .map(|d| today - d > stale_threshold)
+            .unwrap_or(true);
 
     // ── Parish Court cases — always run when table is empty ─────────────────
     let parish_cases_count: i64 =
@@ -334,7 +339,7 @@ pub async fn run_catchup_check(pool: &PgPool, config: &Config) -> anyhow::Result
             .fetch_one(pool)
             .await
             .unwrap_or(0);
-    let parish_cases_empty = parish_cases_count == 0;
+    let parish_cases_empty = parish_enabled && parish_cases_count == 0;
 
     // ── Judge-count checks (throttled) ───────────────────────────────────────
     let coa_judge_count: i64 =
@@ -695,34 +700,38 @@ pub async fn run_all(pool: &PgPool, config: &Config) -> anyhow::Result<()> {
         }
     }
 
-    // 9. Parish Court case scraper (replaces defunct parish judges scraper)
-    info!("-- Starting Parish Court case scraper");
-    if let Err(e) = instrument(
-        pool,
-        "parish_cases",
-        parish_court_judges::run(pool, &mut state, cutoff, &client, &config.pdf_dir),
-    )
-    .await
-    {
-        error!("[Parish] Case scraper error: {e}");
-    }
-    state.save_to_db(pool).await.ok();
+    if config.parish_court_enabled {
+        // 9. Parish Court case scraper (replaces defunct parish judges scraper)
+        info!("-- Starting Parish Court case scraper");
+        if let Err(e) = instrument(
+            pool,
+            "parish_cases",
+            parish_court_judges::run(pool, &mut state, cutoff, &client, &config.pdf_dir),
+        )
+        .await
+        {
+            error!("[Parish] Case scraper error: {e}");
+        }
+        state.save_to_db(pool).await.ok();
 
-    // 10. Parish Court judgment scraper — graceful no-op if site unavailable
-    info!(
-        "-- Starting Parish Court judgment scraper (page {})",
-        state.next_parish_page
-    );
-    if let Err(e) = instrument(
-        pool,
-        "parish_judgments",
-        parish_court::run(pool, &mut state, cutoff, &client),
-    )
-    .await
-    {
-        error!("[Parish] Judgment scraper error: {e}");
+        // 10. Parish Court judgment scraper — graceful no-op if site unavailable
+        info!(
+            "-- Starting Parish Court judgment scraper (page {})",
+            state.next_parish_page
+        );
+        if let Err(e) = instrument(
+            pool,
+            "parish_judgments",
+            parish_court::run(pool, &mut state, cutoff, &client),
+        )
+        .await
+        {
+            error!("[Parish] Judgment scraper error: {e}");
+        }
+        state.save_to_db(pool).await.ok();
+    } else {
+        info!("-- Parish Court scrapers skipped (PARISH_COURT_ENABLED is off)");
     }
-    state.save_to_db(pool).await.ok();
 
     // Remove any non-judge entries introduced by scrapers this run.
     match queries::cleanup_judges_table(pool).await {
@@ -782,7 +791,7 @@ async fn check_and_send_health_alerts(
     let Some(ref api_key) = config.resend_api_key else { return };
     let Ok(admin_email) = std::env::var("ADMIN_EMAIL") else { return };
 
-    let stale: Vec<_> = queries::scraper_health(pool)
+    let stale: Vec<_> = queries::scraper_health(pool, config.parish_court_enabled)
         .await
         .into_iter()
         .filter(|s| s.stale)
@@ -867,12 +876,18 @@ pub async fn run_notification_pass(pool: &PgPool, client: &reqwest::Client, conf
     // Taken from the DB clock so it compares cleanly with notifications.sent_at.
     let since = queries::db_now(pool).await.ok();
 
-    queries::check_notifications(pool).await;
+    queries::check_notifications(pool, config.parish_court_enabled).await;
 
     // Opt-in "the courts were checked" digest for users who want positive
     // confirmation after every pass, even when nothing changed.
     if let Some(since) = since {
-        match queries::create_scan_complete_notifications(pool, since).await {
+        match queries::create_scan_complete_notifications(
+            pool,
+            since,
+            config.parish_court_enabled,
+        )
+        .await
+        {
             Ok(n) if n > 0 => info!("[Notifications] {n} scan_complete digest(s) inserted"),
             Ok(_) => {}
             Err(e) => warn!("[Notifications] scan_complete digest failed: {e}"),
@@ -880,7 +895,7 @@ pub async fn run_notification_pass(pool: &PgPool, client: &reqwest::Client, conf
     }
 
     if let Some(ref key) = config.resend_api_key {
-        dispatch_notification_emails(pool, client, key).await;
+        dispatch_notification_emails(pool, client, key, config.parish_court_enabled).await;
     }
 }
 
@@ -899,6 +914,7 @@ async fn dispatch_notification_emails(
     pool: &PgPool,
     client: &reqwest::Client,
     api_key: &str,
+    show_parish: bool,
 ) {
     use crate::notifications::email;
 
@@ -908,7 +924,7 @@ async fn dispatch_notification_emails(
     if let Err(e) = queries::retire_stale_unemailed_notifications(pool).await {
         warn!("[Email] failed to retire stale notifications: {e}");
     }
-    let rows = match queries::claim_notifications_for_email(pool).await {
+    let rows = match queries::claim_notifications_for_email(pool, show_parish).await {
         Ok(r) => r,
         Err(e) => {
             warn!("[Email] failed to claim pending notifications: {e}");

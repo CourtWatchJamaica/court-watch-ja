@@ -42,7 +42,8 @@ pub async fn get_user_cases(
     State(state): State<AppState>,
     Extension(user_id): Extension<i32>,
 ) -> Result<Json<CasesResponse>, AppError> {
-    let cases = queries::get_user_cases(&state.db, user_id).await?;
+    let cases =
+        queries::get_user_cases(&state.db, user_id, state.config.parish_court_enabled).await?;
     Ok(Json(CasesResponse { cases }))
 }
 
@@ -54,6 +55,13 @@ pub async fn add_user_case(
     let case_type = body.case_type.as_deref().unwrap_or("judgment");
 
     if let Some(case_id) = body.case_id {
+        // A Parish Court listing can only be tracked while it can be seen.
+        if case_type == "parish_court"
+            && (!state.config.parish_court_enabled
+                || queries::get_parish_case(&state.db, case_id).await?.is_none())
+        {
+            return Err(AppError::NotFound);
+        }
         match queries::add_user_case(&state.db, user_id, case_id, case_type).await {
             Ok(_) | Err(sqlx::Error::RowNotFound) => {}
             Err(e) => return Err(AppError::Sqlx(e)),

@@ -8,6 +8,7 @@ import ScrollToTop from "@/components/ScrollToTop";
 import ChambersPanel from "@/components/ChambersPanel";
 import MaintenanceGate from "@/components/MaintenanceGate";
 import Footer from "@/components/Footer";
+import { PARISH_COURT_ENABLED } from "@/lib/features";
 
 const sourceSerif = Source_Serif_4({
   subsets: ["latin"],
@@ -33,8 +34,7 @@ export const metadata: Metadata = {
   title: "CourtWatch JA  Free Jamaican Court Case Tracker",
   description:
     "Search Supreme Court and Court of Appeal judgments, browse upcoming court lists, track cases, and get notified. Free access to Jamaican court records.",
-  keywords:
-    "Jamaica court, Supreme Court, Court of Appeal, judgment, case tracker, Parish Court, legal research, Jamaican law",
+  keywords: `Jamaica court, Supreme Court, Court of Appeal, judgment, case tracker,${PARISH_COURT_ENABLED ? " Parish Court," : ""} legal research, Jamaican law`,
   icons: {
     icon: [
       { url: "/brand/logo.svg", type: "image/svg+xml" },
